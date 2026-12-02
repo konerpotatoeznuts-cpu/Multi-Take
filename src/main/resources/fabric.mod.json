@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "standarts",
+  "version": "${version}",
+  "name": "Stand Arts",
+  "description": "Stand-style summon with combo abilities, game-mechanic modes, and placeholder animations.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.standarts.StandArtsMod"],
+    "client": ["com.standarts.client.StandArtsClient"]
+  },
+  "depends": { "fabricloader": ">=0.19.0", "minecraft": "~26.2", "java": ">=25", "fabric-api": "*" }
+}
