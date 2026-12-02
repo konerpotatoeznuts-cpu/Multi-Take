@@ -1,0 +1,22 @@
+{
+  "length": 20,
+  "loop": false,
+  "keyframes": [
+    {
+      "t": 0,
+      "right_arm": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "t": 20,
+      "right_arm": [
+        -120,
+        0,
+        0
+      ]
+    }
+  ]
+}
