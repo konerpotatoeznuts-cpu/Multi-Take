@@ -1,0 +1,577 @@
+package com.standarts.modes;
+
+import com.standarts.fx.Fx;
+import com.standarts.net.ActionPayload;
+import com.standarts.stand.StandEntity;
+import com.standarts.stand.StandManager;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Server-side logic for the "copy a video game" ability. Original re-creations of each game's moves and feel
+ * (not ports of any game's code or assets). Tuning constants are at the top of each section.
+ *
+ *  - SONIC:   Sonic Generations (modern Sonic): boost, homing attack, stomp, slide, quick step.
+ *  - MARIO:   Super Mario 64: triple jump, long jump, backflip, wall kick, ground pound, dive, punch/kick, slide kick, caps.
+ *  - SAITAMA: The Strongest Battlegrounds "The Strongest Hero": M1 combo, dash, Normal Punch, Consecutive Punches, Shove, Uppercut.
+ */
+public final class ModeManager {
+    // ---- Saitama (The Strongest Hero) base moves: damage = fraction of target's max health, cooldown in ticks ----
+    static final int NP_CD = 400, CP_CD = 300, SHOVE_CD = 200, UPPER_CD = 400;
+    static final float NP_DMG = 0.31f, NP_SHOCK = 0.105f, CP_DMG = 0.145f, SHOVE_DMG = 0.069f, SHOVE_WALL = 0.129f, UPPER_DMG = 0.15f;
+    // ---- Mario caps ----
+    static final int CAP_TICKS = 400, CAP_CD = 800;
+
+    private static final class PS {
+        GameMode mode = GameMode.NONE;
+        int combo; long lastHit;
+        int groundChain; long lastLand = -99;
+        boolean pounding; int poundWait;
+        int spin; Vec3 spinDir = Vec3.ZERO; float spinSpeed = 1f;
+        UUID homing; int homingT;
+        boolean boosting; float gauge = 100f;
+        int dive; long wingUntil;
+        long counterUntil; int barrage; boolean awakened; int ult, lastSentUlt;
+        int rings; long iframesUntil; Vec3 boostDir = Vec3.ZERO; int lsd; Vec3 lsdDir = Vec3.ZERO; // Sonic
+        int wedges = 8; long lastHurt; // Mario power meter
+    }
+
+    private static final Map<UUID, PS> STATE = new HashMap<>();
+    private static final Map<String, Long> CD = new HashMap<>();
+
+    private static PS st(ServerPlayer p) { return STATE.computeIfAbsent(p.getUUID(), k -> new PS()); }
+    public static GameMode mode(ServerPlayer p) { return st(p).mode; }
+    public static boolean awakened(ServerPlayer p) { return st(p).awakened; }
+    public static int ult(ServerPlayer p) { return st(p).ult; }
+    public static void clear(ServerPlayer p) { endWing(p, st(p)); STATE.remove(p.getUUID()); }
+    public static long now(ServerPlayer p) { return ((ServerLevel) p.level()).getServer().getTickCount(); }
+
+    public static boolean cd(ServerPlayer p, String k, int ticks) {
+        String key = p.getUUID() + k; long n = now(p); Long u = CD.get(key);
+        if (u != null && n < u) return false;
+        CD.put(key, n + ticks); return true;
+    }
+
+    // ---------- helpers ----------
+    public static LivingEntity frontTarget(ServerPlayer p, double range) {
+        Vec3 eye = p.getEyePosition(), look = p.getLookAngle();
+        boolean autoAim = mode(p) == GameMode.SAITAMA;
+        LivingEntity best = null; double bd = 1e9;
+        for (LivingEntity e : p.level().getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(range),
+                x -> x != p && x.isAlive() && !(x instanceof StandEntity))) {
+            Vec3 to = e.getBoundingBox().getCenter().subtract(eye);
+            double d = to.length();
+            if (d > range || d < 1e-3) continue;
+            if (!autoAim && to.normalize().dot(look) < 0.5) continue;
+            if (d < bd) { bd = d; best = e; }
+        }
+        return best;
+    }
+
+    public static void hurt(ServerPlayer p, LivingEntity t, float dmg) {
+        if (p.level() instanceof ServerLevel sl) t.hurtServer(sl, sl.damageSources().playerAttack(p), dmg);
+        PS s = STATE.get(p.getUUID()); // dealing damage fills the Saitama ultimate bar / gives Sonic rings
+        if (s != null && s.mode == GameMode.SONIC) { s.rings = Math.min(999, s.rings + 1); s.gauge = Math.min(100f, s.gauge + 8f); }
+        if (s != null && s.mode == GameMode.SAITAMA && !s.awakened && t.getMaxHealth() > 0)
+            s.ult = Math.min(100, s.ult + Math.round(Math.min(dmg, t.getMaxHealth()) / t.getMaxHealth() * 50f));
+    }
+
+    private static void pct(ServerPlayer p, LivingEntity t, float fraction) { hurt(p, t, t.getMaxHealth() * fraction); }
+
+    public static void push(Entity e, Vec3 v) { e.setDeltaMovement(v); e.hurtMarked = true; }
+
+    private static Vec3 flatLook(ServerPlayer p) {
+        Vec3 l = p.getLookAngle();
+        return new Vec3(l.x, 0, l.z).normalize();
+    }
+
+    private static Vec3 aim(ServerPlayer p, LivingEntity t) {
+        Vec3 d = t.position().subtract(p.position());
+        Vec3 f = new Vec3(d.x, 0, d.z);
+        return f.lengthSqr() < 1e-6 ? flatLook(p) : f.normalize();
+    }
+
+    /** arg 0 = no input (use camera forward); otherwise arg-1-180 is the movement yaw in degrees. */
+    private static Vec3 dashDir(ServerPlayer p, int arg) {
+        if (arg <= 0) return flatLook(p);
+        double yaw = Math.toRadians(arg - 1 - 180);
+        return new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
+    }
+
+    private static boolean hitsWall(ServerLevel sl, LivingEntity t, Vec3 dir) {
+        Vec3 from = t.position().add(0, 1, 0), to = from.add(dir.scale(2.2));
+        return sl.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, t)).getType() != HitResult.Type.MISS;
+    }
+
+    private static java.util.List<LivingEntity> near(ServerPlayer p, double r) {
+        return p.level().getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(r),
+                x -> x != p && x.isAlive() && !(x instanceof StandEntity));
+    }
+
+    private static void endWing(ServerPlayer p, PS s) {
+        if (s.wingUntil != 0 && !p.isCreative() && !p.isSpectator()) {
+            p.getAbilities().mayfly = false; p.getAbilities().flying = false; p.onUpdateAbilities();
+        }
+        s.wingUntil = 0;
+    }
+
+    public static void select(ServerPlayer p, int idx) {
+        GameMode[] v = GameMode.values();
+        if (idx < 0 || idx >= v.length) return;
+        PS s = st(p); endWing(p, s);
+        s.mode = v[idx]; s.combo = 0; s.spin = 0; s.homing = null; s.barrage = 0; s.pounding = false;
+        s.boosting = false; s.gauge = 100f; s.dive = 0; s.awakened = false; s.ult = 0; s.counterUntil = 0;
+        s.rings = 0; s.boostDir = Vec3.ZERO; s.lsd = 0; s.wedges = 8; s.iframesUntil = 0;
+        p.sendSystemMessage(Component.literal("Game mode: " + s.mode.display));
+        StandManager.sync(p);
+    }
+
+    // ---------- input actions ----------
+    public static void onAction(ServerPlayer p, int action, int arg) {
+        PS s = st(p);
+        if (action == ActionPayload.ULT) { if (s.mode == GameMode.SONIC) lightSpeedDash(p, s); else awaken(p, s); return; }
+        switch (s.mode) {
+            case SONIC -> sonic(p, s, action, arg);
+            case MARIO -> mario(p, s, action, arg);
+            case SAITAMA -> saitama(p, s, action, arg);
+            default -> { }
+        }
+    }
+
+    // ===== SONIC (Generations, modern Sonic) =====
+    private static void sonic(ServerPlayer p, PS s, int a, int arg) {
+        ServerLevel sl = (ServerLevel) p.level();
+        switch (a) {
+            case ActionPayload.JUMP_AIR -> { // homing attack (jump again in air near an enemy)
+                LivingEntity t = frontTarget(p, 14);
+                if (t != null) { s.homing = t.getUUID(); s.homingT = 25; }
+            }
+            case ActionPayload.SNEAK_AIR -> {
+                if (s.boosting) return; // Shift while boosting = drift
+                if (!p.onGround()) { s.pounding = true; push(p, new Vec3(0, -2.2, 0)); }              // stomp
+                else if ((arg & 4) != 0 && cd(p, "slide", 20)) { s.spin = 10; s.spinDir = flatLook(p); s.spinSpeed = 1.0f; } // slide
+            }
+            case ActionPayload.SKILL1 -> { if (!s.boosting && s.gauge > 10) s.boosting = true; else s.boosting = false; } // boost toggle
+            case ActionPayload.DASH -> { // quick step (side dodge)
+                if (arg != 0 && cd(p, "qstep", 10)) {
+                    float yaw = p.getYRot() * (float) (Math.PI / 180.0);
+                    Vec3 left = new Vec3(Math.cos(yaw), 0, Math.sin(yaw));
+                    push(p, left.scale(arg == 1 ? 1.1 : -1.1).add(0, 0.05, 0));
+                }
+            }
+            default -> { } // TODO: drift, light speed dash, rings
+        }
+    }
+
+    // ===== MARIO (Super Mario 64) =====
+    private static void mario(ServerPlayer p, PS s, int a, int arg) {
+        ServerLevel sl = (ServerLevel) p.level();
+        long n = now(p);
+        switch (a) {
+            case ActionPayload.JUMP_GROUND -> { // arg bit1 = moving, bit2 = crouching
+                boolean moving = (arg & 4) != 0, crouch = (arg & 2) != 0;
+                Vec3 f = flatLook(p);
+                if (crouch && moving) { push(p, f.scale(1.15).add(0, 0.38, 0)); s.groundChain = 0; }        // long jump
+                else if (crouch) { push(p, f.scale(-0.25).add(0, 0.78, 0)); s.groundChain = 0; }            // backflip
+                else {
+                    s.groundChain = (moving && n - s.lastLand <= 12) ? Math.min(s.groundChain + 1, 2) : 0;
+                    if (s.groundChain == 1) push(p, f.scale(0.22).add(0, 0.52, 0));                           // double jump
+                    else if (s.groundChain == 2) push(p, f.scale(0.25).add(0, 0.78, 0));                       // triple jump
+                }
+            }
+            case ActionPayload.JUMP_AIR -> { // wall kick (arg 1 = touching a wall)
+                if ((arg & 8) != 0 && cd(p, "wallkick", 6)) { push(p, flatLook(p).scale(-0.5).add(0, 0.65, 0)); p.resetFallDistance(); }
+            }
+            case ActionPayload.SNEAK_AIR -> { // ground pound: spin-hover, then plunge
+                if (!p.onGround() && !s.pounding) { s.pounding = true; s.poundWait = 8; }
+            }
+            case ActionPayload.ATTACK -> {
+                if (!p.onGround()) { // dive
+                    if (cd(p, "dive", 15)) { push(p, flatLook(p).scale(1.1).add(0, -0.2, 0)); s.dive = 15; }
+                } else if (p.isSprinting()) { // slide kick
+                    if (cd(p, "slidekick", 25)) { s.spin = 8; s.spinDir = flatLook(p); s.spinSpeed = 0.9f; }
+                } else if (cd(p, "punch", 5)) { // punch, punch, kick
+                    if (n - s.lastHit > 20) s.combo = 0;
+                    s.combo++; s.lastHit = n;
+                    LivingEntity t = frontTarget(p, 2.8);
+                    boolean kick = s.combo >= 3;
+                    if (t != null) {
+                        t.invulnerableTime = 0; hurt(p, t, kick ? 4f : 2f);
+                        if (kick) push(t, aim(p, t).scale(1.0).add(0, 0.4, 0));
+                        Fx.burst(sl, t.getBoundingBox().getCenter(), 6, 0.3);
+                    }
+                    if (kick) s.combo = 0;
+                }
+            }
+            case ActionPayload.SKILL1 -> { // Wing Cap: flight
+                if (cd(p, "wing", CAP_CD)) {
+                    s.wingUntil = n + CAP_TICKS;
+                    p.getAbilities().mayfly = true; p.onUpdateAbilities();
+                    p.sendSystemMessage(Component.literal("Wing Cap!"));
+                }
+            }
+            case ActionPayload.SKILL2 -> { // Metal Cap: invulnerable, breathes underwater
+                if (cd(p, "metal", CAP_CD)) {
+                    p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, CAP_TICKS, 4));
+                    p.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, CAP_TICKS, 0));
+                    p.sendSystemMessage(Component.literal("Metal Cap!"));
+                }
+            }
+            case ActionPayload.SKILL3 -> { // Vanish Cap: invisible
+                if (cd(p, "vanish", CAP_CD)) {
+                    p.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, CAP_TICKS, 0));
+                    p.sendSystemMessage(Component.literal("Vanish Cap!"));
+                }
+            }
+            default -> { }
+        }
+    }
+
+    // ===== SAITAMA (The Strongest Battlegrounds - The Strongest Hero) =====
+    private static void saitama(ServerPlayer p, PS s, int a, int arg) {
+        ServerLevel sl = (ServerLevel) p.level();
+        long n = now(p);
+        if (s.awakened && a >= ActionPayload.SKILL1 && a <= ActionPayload.SKILL4) { ultimate(p, s, a - ActionPayload.SKILL1); return; }
+        switch (a) {
+            case ActionPayload.ATTACK -> { // 4-hit M1 combo: 3%, 3%, 4%, 5% of max health, 4th launches
+                if (!cd(p, "m1", 4)) return;
+                if (n - s.lastHit > 20) s.combo = 0;
+                s.combo++; s.lastHit = n;
+                LivingEntity t = frontTarget(p, 3.6);
+                boolean last = s.combo >= 4;
+                if (t != null) {
+                    t.invulnerableTime = 0;
+                    pct(p, t, s.combo == 3 ? 0.04f : (last ? 0.05f : 0.03f));
+                    if (hitsWall(sl, t, aim(p, t))) { // wall combo: pinned against a wall = bonus damage + stun
+                        pct(p, t, 0.03f);
+                        t.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 20, 3));
+                        Fx.debris(sl, t.position().add(0, 0.5, 0), 16, 0.8, 0.3); Fx.shake(p, 3);
+                    }
+                    if (last) { push(t, aim(p, t).scale(1.6).add(0, 0.4, 0)); Fx.debris(sl, t.position(), 14, 0.7, 0.4); }
+                    Fx.burst(sl, t.getBoundingBox().getCenter(), last ? 20 : 6, 0.3);
+                    if (t.isDeadOrDying()) finisher(p, t, 0);
+                }
+                Fx.sound(sl, p.position(), SoundEvents.PLAYER_ATTACK_STRONG, last ? 0.8f : 1.2f);
+                if (last) { s.combo = 0; CD.put(p.getUUID() + "m1", n + 16); } // end-lag
+            }
+            case ActionPayload.DASH -> { // Q + direction (front / side / back)
+                if (cd(p, "dash", 40)) {
+                    push(p, dashDir(p, arg).scale(1.9).add(0, 0.1, 0));
+                    p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 8, 4, false, false, false));
+                    Fx.burst(sl, p.position().add(0, 0.5, 0), 15, 0.4);
+                }
+            }
+            case ActionPayload.SKILL1 -> { // 1: Normal Punch (31%, 20s) + Shock Wave at long range (10.5%)
+                if (!cd(p, "np", NP_CD)) return;
+                LivingEntity t = frontTarget(p, 8);
+                Fx.sound(sl, p.position(), SoundEvents.PLAYER_ATTACK_KNOCKBACK, 0.6f);
+                if (t == null) return;
+                Vec3 dir = aim(p, t);
+                t.invulnerableTime = 0;
+                if (p.distanceTo(t) <= 4.5) {
+                    pct(p, t, NP_DMG); push(t, dir.scale(2.8).add(0, 0.6, 0));
+                    Vec3 c = t.getBoundingBox().getCenter();
+                    Fx.burst(sl, c, 50, 0.6); Fx.shockwave(sl, c); Fx.debris(sl, t.position(), 30, 1.2, 0.5); Fx.smoke(sl, c, 12);
+                    TRAILS.put(t.getUUID(), 25); Fx.shake(p, 4);
+                    if (t.isDeadOrDying()) finisher(p, t, 0);
+                }
+                else { pct(p, t, NP_SHOCK); push(t, dir.scale(1.2).add(0, 0.4, 0)); Fx.burst(sl, t.getBoundingBox().getCenter(), 20, 0.5); }
+            }
+            case ActionPayload.SKILL2 -> { if (cd(p, "cp", CP_CD)) s.barrage = 40; } // 2: Consecutive Punches (up to 14.5%, 15s)
+            case ActionPayload.SKILL3 -> { // 3: Shove (6.9%, 12.9% into a wall, 10s)
+                if (!cd(p, "shove", SHOVE_CD)) return;
+                LivingEntity t = frontTarget(p, 3.2);
+                if (t == null) return;
+                Vec3 dir = aim(p, t);
+                t.invulnerableTime = 0;
+                pct(p, t, hitsWall(sl, t, dir) ? SHOVE_WALL : SHOVE_DMG);
+                push(t, dir.scale(1.8).add(0, 0.2, 0));
+                Vec3 c = t.getBoundingBox().getCenter();
+                Fx.burst(sl, c, 15, 0.4); Fx.shockwave(sl, c); Fx.smoke(sl, c, 8); TRAILS.put(t.getUUID(), 15);
+                if (hitsWall(sl, t, dir)) Fx.debris(sl, t.position().add(dir.scale(1.5)), 20, 0.8, 0.4);
+                if (t.isDeadOrDying()) finisher(p, t, 2);
+            }
+            case ActionPayload.SKILL4 -> { // 4: Uppercut (15%, 20s) - launches the target
+                if (!cd(p, "upper", UPPER_CD)) return;
+                LivingEntity t = frontTarget(p, 3.6);
+                if (t == null) return;
+                Vec3 dir = aim(p, t);
+                t.invulnerableTime = 0;
+                pct(p, t, UPPER_DMG);
+                push(t, dir.scale(0.2).add(0, 1.3, 0));
+                push(p, new Vec3(0, 0.6, 0));
+                Fx.burst(sl, t.getBoundingBox().getCenter(), 25, 0.5);
+                Fx.debris(sl, t.position(), 24, 0.7, 0.8); Fx.trail(sl, t.position().add(0, 1, 0)); TRAILS.put(t.getUUID(), 20);
+                if (t.isDeadOrDying()) finisher(p, t, 3);
+            }
+            default -> { } // TODO: ultimates (G): Death Counter, Table Flip, Serious Punch, Omni-Directional Punch
+        }
+    }
+
+    private static final Map<UUID, Integer> TRAILS = new HashMap<>();
+
+    /** Smoke trail behind launched targets; called once per server tick. */
+    public static void tickGlobal(net.minecraft.server.MinecraftServer server) {
+        if (TRAILS.isEmpty()) return;
+        var it = TRAILS.entrySet().iterator();
+        while (it.hasNext()) {
+            var e = it.next();
+            Entity ent = null; ServerLevel where = null;
+            for (ServerLevel lv : server.getAllLevels()) { ent = lv.getEntity(e.getKey()); if (ent != null) { where = lv; break; } }
+            if (ent == null || e.getValue() <= 0) { it.remove(); continue; }
+            Fx.smoke(where, ent.position().add(0, 1, 0), 3);
+            e.setValue(e.getValue() - 1);
+        }
+    }
+
+    /** Finisher: a bigger flourish when one of your moves kills the target (0 Normal Punch / M1, 1 Consecutive, 2 Shove, 3 Uppercut). */
+    private static void finisher(ServerPlayer p, LivingEntity t, int kind) {
+        ServerLevel sl = (ServerLevel) p.level();
+        Vec3 c = t.getBoundingBox().getCenter();
+        switch (kind) {
+            case 0 -> { Fx.shockwave(sl, c); Fx.shockwave(sl, c.add(0, 0.5, 0)); Fx.debrisRing(sl, t.position(), 28, 0.7); Fx.shake(p, 8); }
+            case 1 -> { Fx.fists(sl, c, 28); Fx.rays(sl, c, 20); Fx.flash(p); Fx.shake(p, 5); }
+            case 2 -> { Fx.shockwave(sl, c); Fx.smoke(sl, c, 24); Fx.debris(sl, t.position(), 24, 1.0, 0.4); Fx.shake(p, 5); }
+            default -> { Fx.debris(sl, t.position(), 60, 0.8, 0.9); Fx.rays(sl, c, 14); Fx.shockwave(sl, c.add(0, 1, 0)); Fx.shake(p, 6); }
+        }
+        Fx.sound(sl, c, SoundEvents.ANVIL_LAND, 0.6f);
+    }
+
+    /** Sonic Light Speed Dash (G): costs 10 rings, dashes in the direction you look. */
+    private static void lightSpeedDash(ServerPlayer p, PS s) {
+        if (s.rings < 10) { p.displayClientMessage(Component.literal("Need 10 rings"), true); return; }
+        if (!cd(p, "lsd", 40)) return;
+        s.rings -= 10; s.lsd = 8; s.lsdDir = p.getLookAngle();
+        Fx.sound((ServerLevel) p.level(), p.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1.6f);
+    }
+
+    /**
+     * Sonic: rings absorb a hit (scatter, brief invulnerability). Mario: power meter loses wedges.
+     * Returns true if the vanilla damage should be cancelled.
+     */
+    public static boolean absorbs(ServerPlayer p, DamageSource src, float amount) {
+        PS s = st(p);
+        if (src.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return false; // /kill, void
+        long n = now(p);
+        if (s.mode == GameMode.SONIC) {
+            if (n < s.iframesUntil) return true;
+            if (s.rings > 0) {
+                Fx.burst((ServerLevel) p.level(), p.position().add(0, 1, 0), 60, 1.2);
+                s.rings = 0; s.iframesUntil = n + 60;
+                return true;
+            }
+        } else if (s.mode == GameMode.MARIO) {
+            if (n < s.iframesUntil || p.hasEffect(MobEffects.RESISTANCE)) return true; // Metal Cap = invulnerable
+            s.wedges -= amount >= 8 ? 3 : (amount >= 4 ? 2 : 1);
+            s.iframesUntil = n + 30; s.lastHurt = n;
+            if (s.wedges <= 0) {
+                s.wedges = 8;
+                ServerLevel sl = (ServerLevel) p.level();
+                p.hurtServer(sl, sl.damageSources().genericKill(), 10000f);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Taking damage also fills the Saitama ultimate bar. */
+    public static void onDamaged(ServerPlayer p, float amount) {
+        PS s = st(p);
+        if (s.mode == GameMode.SAITAMA && !s.awakened) s.ult = Math.min(100, s.ult + Math.round(amount / p.getMaxHealth() * 75f));
+    }
+
+    /** G with a full bar: awaken. Keys 1-4 then become the four ultimates; using one ends the awakening. */
+    private static void awaken(ServerPlayer p, PS s) {
+        if (s.mode != GameMode.SAITAMA || s.awakened || s.ult < 100) return;
+        s.awakened = true; s.ult = 0;
+        Fx.burst((ServerLevel) p.level(), p.position().add(0, 1, 0), 60, 1.0);
+        p.sendSystemMessage(Component.literal("Awakened!"));
+        StandManager.sync(p);
+    }
+
+    /** Awakening moves (single use): 0 Death Counter, 1 Table Flip, 2 Serious Punch, 3 Omni-Directional Punch. */
+    private static void ultimate(ServerPlayer p, PS s, int slot) {
+        ServerLevel sl = (ServerLevel) p.level();
+        s.awakened = false;
+        Vec3 pc = p.position();
+        switch (slot) {
+            case 0 -> { // Death Counter: purple-flame stance, reacts to the next hit within 10s
+                s.counterUntil = now(p) + 200;
+                Fx.dcAura(sl, pc); Fx.shockwave(sl, pc.add(0, 0.5, 0)); Fx.shake(p, 4);
+                p.sendSystemMessage(Component.literal("Death Counter!"));
+            }
+            case 1 -> { // Table Flip: the ground erupts around you
+                for (LivingEntity e : near(p, 8)) { e.invulnerableTime = 0; hurt(p, e, e.getMaxHealth() * 10f); }
+                Fx.debrisRing(sl, pc, 60, 0.9); Fx.debrisRing(sl, pc, 40, 0.5); Fx.debris(sl, pc, 80, 3.5, 0.9);
+                Fx.shockwave(sl, pc.add(0, 0.5, 0)); Fx.shockwave(sl, pc.add(0, 1.2, 0)); Fx.smoke(sl, pc, 30); Fx.shake(p, 12);
+            }
+            case 2 -> { // Serious Punch: wide line ahead, 70% up close down to 12% at range
+                Vec3 dir = flatLook(p);
+                for (LivingEntity e : near(p, 16)) {
+                    Vec3 rel = e.position().subtract(pc);
+                    double along = rel.x * dir.x + rel.z * dir.z, side = Math.abs(rel.x * dir.z - rel.z * dir.x);
+                    if (along < 0 || along > 14 || side > 2.5) continue;
+                    e.invulnerableTime = 0; pct(p, e, (float) (0.70 - 0.58 * (along / 14.0)));
+                    push(e, dir.scale(3.0).add(0, 0.8, 0));
+                }
+                for (int i = 1; i <= 14; i += 2) { Vec3 q = pc.add(dir.scale(i)); Fx.debris(sl, q, 14, 1.4, 0.8); Fx.shockwave(sl, q.add(0, 0.6, 0)); }
+                Fx.smoke(sl, pc.add(dir.scale(4)), 30); Fx.shake(p, 14);
+            }
+            case 3 -> { // Omni-Directional Punch: every direction at once
+                for (LivingEntity e : near(p, 10)) { e.invulnerableTime = 0; hurt(p, e, e.getMaxHealth() * 10f); }
+                Fx.rays(sl, pc.add(0, 1, 0), 48); Fx.fists(sl, pc.add(0, 1, 0), 40);
+                Fx.debrisRing(sl, pc, 64, 1.2); Fx.debris(sl, pc, 90, 4.0, 1.0);
+                Fx.shockwave(sl, pc.add(0, 0.5, 0)); Fx.shockwave(sl, pc.add(0, 1.5, 0)); Fx.shockwave(sl, pc.add(0, 2.5, 0));
+                Fx.cutscene(p, 2); Fx.shake(p, 16);
+            }
+            default -> { }
+        }
+        Fx.sound(sl, pc, SoundEvents.ANVIL_LAND, 0.5f);
+        s.ult = 0;
+        StandManager.sync(p);
+    }
+
+    /** Fall damage is ignored for Sonic and Mario. Returns true if the hit should be cancelled. */
+    public static boolean cancelsFall(ServerPlayer p, DamageSource src) {
+        GameMode m = mode(p);
+        return (m == GameMode.SONIC || m == GameMode.MARIO) && src.is(DamageTypeTags.IS_FALL);
+    }
+
+    /** Death Counter hook (ultimate, not bound yet): returns true if the incoming hit should be cancelled. */
+    public static boolean tryCounter(ServerPlayer p, DamageSource src) {
+        PS s = st(p);
+        if (s.mode != GameMode.SAITAMA || now(p) >= s.counterUntil) return false;
+        if (src.getEntity() instanceof LivingEntity att) {
+            ServerLevel sl = (ServerLevel) p.level();
+            Vec3 c = att.getBoundingBox().getCenter();
+            att.invulnerableTime = 0; hurt(p, att, att.getMaxHealth() * 10f);
+            Fx.cutscene(p, 1); if (att instanceof ServerPlayer ap) Fx.cutscene(ap, 1);
+            Fx.shockwave(sl, c); Fx.shockwave(sl, c.add(0, 0.8, 0)); Fx.shockwave(sl, c.add(0, 1.6, 0));
+            Fx.debrisRing(sl, att.position(), 48, 0.9); Fx.debris(sl, att.position(), 60, 2.0, 0.8);
+            Fx.dcAura(sl, p.position()); Fx.shake(p, 14);
+        }
+        s.counterUntil = 0;
+        return true;
+    }
+
+    // ---------- per-tick ----------
+    private static void slideTick(ServerPlayer p, PS s, ServerLevel sl, float dmg) {
+        if (s.spin <= 0) return;
+        push(p, new Vec3(s.spinDir.x * s.spinSpeed, p.getDeltaMovement().y, s.spinDir.z * s.spinSpeed));
+        for (LivingEntity e : near(p, 1.2)) hurt(p, e, dmg);
+        Fx.burst(sl, p.position().add(0, 0.3, 0), 3, 0.3);
+        s.spin--;
+    }
+
+    public static void tick(ServerPlayer p) {
+        PS s = st(p);
+        ServerLevel sl = (ServerLevel) p.level();
+        long n = now(p);
+        boolean g = p.onGround();
+        switch (s.mode) {
+            case SONIC -> {
+                p.addEffect(new MobEffectInstance(MobEffects.SPEED, 10, 2, false, false, false));
+                p.addEffect(new MobEffectInstance(MobEffects.JUMP_BOOST, 10, 1, false, false, false));
+                p.resetFallDistance();
+                if (s.boosting) {
+                    s.gauge -= 1.0f;
+                    if (s.gauge <= 0) { s.gauge = 0; s.boosting = false; }
+                    else {
+                        Vec3 look = flatLook(p);
+                        boolean drift = p.isShiftKeyDown(); // drift: wide, momentum-keeping arc instead of snapping to the camera
+                        double blend = drift ? 0.08 : 0.35;
+                        Vec3 cur = s.boostDir.lengthSqr() < 1e-6 ? look : s.boostDir;
+                        Vec3 nd = cur.scale(1 - blend).add(look.scale(blend)).normalize();
+                        if (nd.lengthSqr() < 1e-6) nd = look;
+                        s.boostDir = nd;
+                        double sp = drift ? 1.0 : 0.9;
+                        push(p, new Vec3(nd.x * sp, p.getDeltaMovement().y, nd.z * sp));
+                        if (drift) Fx.burst(sl, p.position().add(0, 0.1, 0), 6, 0.3);
+                        for (LivingEntity e : near(p, 1.3)) hurt(p, e, 3f);
+                        Fx.trail(sl, p.position().add(0, 0.8, 0));
+                    }
+                } else { s.gauge = Math.min(100f, s.gauge + 0.4f); s.boostDir = Vec3.ZERO; }
+                if (s.lsd > 0) { // Light Speed Dash
+                    push(p, s.lsdDir.scale(2.4));
+                    for (LivingEntity e : near(p, 1.6)) hurt(p, e, 4f);
+                    Fx.trail(sl, p.position().add(0, 1, 0));
+                    if (--s.lsd == 0) push(p, s.lsdDir.scale(0.5));
+                }
+                if (n % 5 == 0) p.displayClientMessage(Component.literal("Rings " + s.rings + "   Boost " + (int) s.gauge), true);
+                slideTick(p, s, sl, 3f);
+                if (g && s.pounding) { // stomp landing
+                    s.pounding = false;
+                    for (LivingEntity e : near(p, 2.5)) hurt(p, e, 4f);
+                    Fx.burst(sl, p.position().add(0, 0.2, 0), 30, 0.9);
+                }
+                if (s.homing != null) {
+                    Entity e = sl.getEntity(s.homing);
+                    if (!(e instanceof LivingEntity t) || !t.isAlive() || s.homingT-- <= 0) s.homing = null;
+                    else {
+                        Vec3 to = t.getBoundingBox().getCenter().subtract(p.position().add(0, 0.9, 0));
+                        if (to.length() < 1.8) { hurt(p, t, 5f); push(p, new Vec3(0, 0.7, 0)); Fx.burst(sl, t.position().add(0, 1, 0), 25, 0.4); s.homing = null; }
+                        else push(p, to.normalize().scale(1.6));
+                    }
+                }
+            }
+            case MARIO -> {
+                p.resetFallDistance(); // placeholder; stomp below uses a per-tick fall check
+                if (s.wedges < 8 && n - s.lastHurt > 200 && n % 100 == 0) s.wedges++; // slow recovery
+                if (n % 5 == 0) p.displayClientMessage(Component.literal("Power " + "\u25A0".repeat(s.wedges) + "\u25A1".repeat(8 - s.wedges)), true);
+                if (s.pounding) {
+                    if (s.poundWait > 0) { push(p, Vec3.ZERO); if (--s.poundWait == 0) push(p, new Vec3(0, -2.0, 0)); if (g) s.pounding = false; }
+                    else if (g) { // ground pound shockwave
+                        s.pounding = false; s.lastLand = n;
+                        for (LivingEntity e : near(p, 3)) { hurt(p, e, 5f); push(e, new Vec3(0, 0.6, 0)); }
+                        Fx.burst(sl, p.position().add(0, 0.2, 0), 40, 1.0);
+                    }
+                }
+                if (s.dive > 0) { for (LivingEntity e : near(p, 1.3)) hurt(p, e, 3f); s.dive--; }
+                slideTick(p, s, sl, 3f);
+                if (!g && p.getDeltaMovement().y < -0.3) { // stomp on a head
+                    AABB feet = p.getBoundingBox().move(0, -0.7, 0);
+                    for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, feet, x -> x != p && x.isAlive() && !(x instanceof StandEntity))) {
+                        hurt(p, e, 4f); push(p, new Vec3(0, 0.8, 0)); s.pounding = false;
+                        Fx.sound(sl, p.position(), SoundEvents.PLAYER_ATTACK_CRIT, 1.5f);
+                        break;
+                    }
+                }
+                if (g && p.getDeltaMovement().y <= 0 && !s.pounding) s.lastLand = Math.max(s.lastLand, n - 1);
+                if (s.wingUntil != 0 && n >= s.wingUntil) endWing(p, s);
+            }
+            case SAITAMA -> {
+                if (n % 10 == 0 && s.ult != s.lastSentUlt) { s.lastSentUlt = s.ult; StandManager.sync(p); }
+                if (n < s.counterUntil && n % 2 == 0) Fx.dcAura(sl, p.position()); // Death Counter stance
+                if (s.barrage > 0) { // Consecutive Punches: 20 hits adding up to 14.5%, target is locked in
+                    if (s.barrage % 2 == 0) {
+                        LivingEntity t = frontTarget(p, 4);
+                        if (t != null) {
+                            Vec3 c = t.getBoundingBox().getCenter();
+                            t.invulnerableTime = 0; hurt(p, t, t.getMaxHealth() * CP_DMG / 20f); push(t, Vec3.ZERO);
+                            Fx.burst(sl, c, 4, 0.3); Fx.fists(sl, c, 3);
+                            if (s.barrage % 8 == 0) Fx.shockwave(sl, c);
+                            if (t.isDeadOrDying()) { finisher(p, t, 1); s.barrage = 0; }
+                        }
+                    }
+                    s.barrage--;
+                }
+            }
+            default -> { }
+        }
+    }
+}
