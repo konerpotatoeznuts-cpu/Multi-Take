@@ -3,7 +3,7 @@ package com.standarts.client;
 import java.util.Random;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
@@ -57,11 +57,11 @@ public final class Cutscene {
         offY = dy; offX = dx;
     }
 
-    private static void tex(GuiGraphics g, Identifier id, int x, int y, int w, int h) {
+    private static void tex(GuiGraphicsExtractor g, Identifier id, int x, int y, int w, int h) {
         g.blit(RenderPipelines.GUI_TEXTURED, id, x, y, 0f, 0f, w, h, 512, 512, 512, 512);
     }
 
-    private static void draw(GuiGraphics g) {
+    private static void draw(GuiGraphicsExtractor g) {
         int w = g.guiWidth(), h = g.guiHeight();
         if (flash > 0) g.fill(0, 0, w, h, ((int) (255f * flash / 6f) << 24) | 0xFFFFFF);
         if (kind == 0) return;

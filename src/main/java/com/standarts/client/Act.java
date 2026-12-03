@@ -4,7 +4,7 @@ import org.lwjgl.glfw.GLFW;
 
 /** Every rebindable action. Defaults are what the user asked for; all can be changed in the Stand Arts Controls screen. */
 public enum Act {
-    SUMMON("Summon / Dismiss Indiv", GLFW.GLFW_KEY_G),
+    SUMMON("Summon / Dismiss Digital World", GLFW.GLFW_KEY_G),
     BARRAGE("Indiv Barrage", GLFW.GLFW_KEY_E),
     NICE_GUTS("Nice Guts...", GLFW.GLFW_KEY_T),
     MENU("Game Menu", GLFW.GLFW_KEY_B),

@@ -136,9 +136,9 @@ public class StandArtsClient implements ClientModInitializer {
         }
 
         // --- no inventory while the stand is out ---
-        boolean screenOpen = mc.screen != null;
-        if (summoned && (mc.screen instanceof InventoryScreen || mc.screen instanceof CreativeModeInventoryScreen)) {
-            mc.setScreen(null);
+        boolean screenOpen = mc.gui.screen() != null;
+        if (summoned && (mc.gui.screen() instanceof InventoryScreen || mc.gui.screen() instanceof CreativeModeInventoryScreen)) {
+            mc.gui.setScreen(null);
             screenOpen = false;
         }
 
@@ -148,7 +148,7 @@ public class StandArtsClient implements ClientModInitializer {
         if (screenOpen) return;
         tick++;
 
-        while (OPEN_CONTROLS.consumeClick()) mc.setScreen(new ControlsScreen());
+        while (OPEN_CONTROLS.consumeClick()) mc.gui.setScreen(new ControlsScreen());
 
         boolean atk = o.keyAttack.isDown(), use = o.keyUse.isDown(), sh = o.keyShift.isDown(), jp = o.keyJump.isDown();
         boolean atkE = atk && !pAtk, useE = use && !pUse, shE = sh && !pShift, jpE = jp && !pJump;
@@ -166,7 +166,7 @@ public class StandArtsClient implements ClientModInitializer {
         if (Binds.gestures) {
             boolean armed = shiftArmed > 0 && tick - shiftArmed <= 30;
             if (summoned) {
-                if (armed && jpE) { mc.setScreen(new GameSelectScreen()); shiftArmed = -99; }          // double Shift + Jump = menu
+                if (armed && jpE) { mc.gui.setScreen(new GameSelectScreen()); shiftArmed = -99; }          // double Shift + Jump = menu
                 else if (armed && atkE) { send(ActionPayload.LAUNCH); shiftArmed = -99; atkE = false; } // double Shift + L-click = Nice Guts...
                 else if (armed && useE) { send(ActionPayload.SUMMON); shiftArmed = -99; useE = false; } // double Shift + R-click = dismiss
                 else if (sh && useE) { send(ActionPayload.RUSH); useE = false; }                        // Shift + R-click = Indiv Barrage
@@ -187,7 +187,7 @@ public class StandArtsClient implements ClientModInitializer {
         if (summoned) {
             if (Binds.fired(Act.BARRAGE)) send(ActionPayload.RUSH);
             if (Binds.fired(Act.NICE_GUTS)) send(ActionPayload.LAUNCH);
-            if (Binds.fired(Act.MENU)) mc.setScreen(new GameSelectScreen());
+            if (Binds.fired(Act.MENU)) mc.gui.setScreen(new GameSelectScreen());
         }
         if (mode != 0) {
             if (Binds.fired(Act.ULT)) send(ActionPayload.ULT);
