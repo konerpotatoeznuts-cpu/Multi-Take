@@ -25,7 +25,7 @@ public final class StandManager {
     public static void toggle(ServerPlayer p) {
         StandEntity s = get(p);
         if (s != null) {
-            if (p.level() instanceof ServerLevel dl) com.standarts.fx.Fx.summon(dl, s.position());
+            if (p.level() instanceof ServerLevel dl) com.standarts.fx.Fx.summon(dl, s.position(), false);
             s.discard();
             STANDS.remove(p.getUUID());
         } else if (p.level() instanceof ServerLevel sl) {
@@ -44,8 +44,8 @@ public final class StandManager {
     public static void ability(ServerPlayer p, int which) {
         StandEntity s = get(p);
         if (s == null || s.busy()) return;
-        if (which == 0 && ModeManager.cd(p, "rush", 60)) { s.start(new RushBarrage()); p.displayClientMessage(Component.literal("Indiv Barrage"), true); }
-        if (which == 1 && ModeManager.cd(p, "launch", 100)) { s.start(new LaunchSmash()); p.displayClientMessage(Component.literal("Nice Guts..."), true); }
+        if (which == 0 && ModeManager.cd(p, "rush", 60)) { s.start(new RushBarrage()); p.sendOverlayMessage(Component.literal("Indiv Barrage")); }
+        if (which == 1 && ModeManager.cd(p, "launch", 100)) { s.start(new LaunchSmash()); p.sendOverlayMessage(Component.literal("Nice Guts...")); }
     }
 
     private static final Map<UUID, Integer> M1_STEP = new HashMap<>();

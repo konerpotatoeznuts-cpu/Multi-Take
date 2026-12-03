@@ -38,7 +38,7 @@ public final class LaunchSmash implements AbilityRun {
                 ModeManager.push(target, new Vec3(0, 1.5, 0).add(dir.scale(0.1)));
                 Fx.burst(sl, target.getBoundingBox().getCenter(), 20, 0.4);
                 Fx.ora(sl, target.getBoundingBox().getCenter());
-                Fx.sound(sl, tp, SoundEvents.PLAYER_ATTACK_CRIT, 0.8f);
+                Fx.play(sl, tp, com.standarts.fx.ModSounds.INDIV_STAB, 1f, 1f);
             }
         } else if (t < 26) { // RISE
             s.place(tp.add(0, 2.6, 0), yaw);
@@ -57,7 +57,7 @@ public final class LaunchSmash implements AbilityRun {
                 }
                 Fx.burst(sl, tp.add(0, 0.2, 0), 60, 1.2);
                 Fx.debrisRing(sl, tp, 24, 0.6); Fx.shockwave(sl, tp.add(0, 0.2, 0)); Fx.shake(o, 8);
-                Fx.sound(sl, tp, SoundEvents.ANVIL_LAND, 0.7f);
+                Fx.play(sl, tp, com.standarts.fx.ModSounds.INDIV_SMASH, 1f, 1f);
                 done = true;
             }
         }

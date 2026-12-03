@@ -31,7 +31,7 @@ public class StandEntity extends ArmorStand {
     public StandEntity(EntityType<StandEntity> type, Level level) {
         super(type, level);
         setShowArms(true);
-        setCustomName(Component.literal("Indiv"));
+        setCustomName(Component.literal("Digital World"));
         setCustomNameVisible(false);
         setNoBasePlate(true);
         setNoGravity(true);

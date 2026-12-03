@@ -33,7 +33,7 @@ public final class StandPunch implements AbilityRun {
                 Fx.ora(sl, target.getBoundingBox().getCenter());
                 if (step == 4) Fx.shockwave(sl, target.getBoundingBox().getCenter());
             }
-            Fx.sound(sl, s.position(), SoundEvents.PLAYER_ATTACK_STRONG, 0.9f + 0.1f * step);
+            Fx.play(sl, s.position(), com.standarts.fx.ModSounds.INDIV_M1, 1f, 0.85f + 0.1f * step);
         }
         t++;
     }
