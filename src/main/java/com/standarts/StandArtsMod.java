@@ -45,6 +45,7 @@ public class StandArtsMod implements ModInitializer {
     @Override
     public void onInitialize() {
         com.standarts.fx.ModParticles.register();
+        com.standarts.fx.ModSounds.register();
         ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MOD_ID, "stand"));
         STAND = Registry.register(BuiltInRegistries.ENTITY_TYPE, key,
                 EntityType.Builder.of(StandEntity::new, MobCategory.MISC).sized(0.6f, 1.9f).noSave().build(key));
