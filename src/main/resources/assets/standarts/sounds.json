@@ -1,0 +1,227 @@
+{
+ "awaken": {
+  "sounds": [
+   "standarts:awaken"
+  ]
+ },
+ "big_impact": {
+  "sounds": [
+   "standarts:big_impact"
+  ]
+ },
+ "dc_hit": {
+  "sounds": [
+   "standarts:dc_hit"
+  ]
+ },
+ "dc_stance": {
+  "sounds": [
+   "standarts:dc_stance"
+  ]
+ },
+ "finisher": {
+  "sounds": [
+   "standarts:finisher"
+  ]
+ },
+ "hit_confirm": {
+  "sounds": [
+   "standarts:hit_confirm"
+  ]
+ },
+ "indiv_barrage": {
+  "sounds": [
+   "standarts:indiv_barrage"
+  ]
+ },
+ "indiv_dismiss": {
+  "sounds": [
+   "standarts:indiv_dismiss"
+  ]
+ },
+ "indiv_hit": {
+  "sounds": [
+   "standarts:indiv_hit"
+  ]
+ },
+ "indiv_m1": {
+  "sounds": [
+   "standarts:indiv_m1"
+  ]
+ },
+ "indiv_smash": {
+  "sounds": [
+   "standarts:indiv_smash"
+  ]
+ },
+ "indiv_stab": {
+  "sounds": [
+   "standarts:indiv_stab"
+  ]
+ },
+ "indiv_summon": {
+  "sounds": [
+   "standarts:indiv_summon"
+  ]
+ },
+ "mario_cap": {
+  "sounds": [
+   "standarts:mario_cap"
+  ]
+ },
+ "mario_dive": {
+  "sounds": [
+   "standarts:mario_dive"
+  ]
+ },
+ "mario_jump": {
+  "sounds": [
+   "standarts:mario_jump"
+  ]
+ },
+ "mario_kick": {
+  "sounds": [
+   "standarts:mario_kick"
+  ]
+ },
+ "mario_longjump": {
+  "sounds": [
+   "standarts:mario_longjump"
+  ]
+ },
+ "mario_pound_land": {
+  "sounds": [
+   "standarts:mario_pound_land"
+  ]
+ },
+ "mario_pound_spin": {
+  "sounds": [
+   "standarts:mario_pound_spin"
+  ]
+ },
+ "mario_punch": {
+  "sounds": [
+   "standarts:mario_punch"
+  ]
+ },
+ "mario_stomp": {
+  "sounds": [
+   "standarts:mario_stomp"
+  ]
+ },
+ "mario_wallkick": {
+  "sounds": [
+   "standarts:mario_wallkick"
+  ]
+ },
+ "omni": {
+  "sounds": [
+   "standarts:omni"
+  ]
+ },
+ "sai_cp": {
+  "sounds": [
+   "standarts:sai_cp"
+  ]
+ },
+ "sai_dash": {
+  "sounds": [
+   "standarts:sai_dash"
+  ]
+ },
+ "sai_m1": {
+  "sounds": [
+   "standarts:sai_m1"
+  ]
+ },
+ "sai_np": {
+  "sounds": [
+   "standarts:sai_np"
+  ]
+ },
+ "sai_shove": {
+  "sounds": [
+   "standarts:sai_shove"
+  ]
+ },
+ "sai_upper": {
+  "sounds": [
+   "standarts:sai_upper"
+  ]
+ },
+ "serious_punch": {
+  "sounds": [
+   "standarts:serious_punch"
+  ]
+ },
+ "shockwave": {
+  "sounds": [
+   "standarts:shockwave"
+  ]
+ },
+ "sonic_boost": {
+  "sounds": [
+   "standarts:sonic_boost"
+  ]
+ },
+ "sonic_homing": {
+  "sounds": [
+   "standarts:sonic_homing"
+  ]
+ },
+ "sonic_lsd": {
+  "sounds": [
+   "standarts:sonic_lsd"
+  ]
+ },
+ "sonic_quickstep": {
+  "sounds": [
+   "standarts:sonic_quickstep"
+  ]
+ },
+ "sonic_ring": {
+  "sounds": [
+   "standarts:sonic_ring"
+  ]
+ },
+ "sonic_ring_loss": {
+  "sounds": [
+   "standarts:sonic_ring_loss"
+  ]
+ },
+ "sonic_slide": {
+  "sounds": [
+   "standarts:sonic_slide"
+  ]
+ },
+ "sonic_stomp": {
+  "sounds": [
+   "standarts:sonic_stomp"
+  ]
+ },
+ "table_flip": {
+  "sounds": [
+   "standarts:table_flip"
+  ]
+ },
+ "voice_dc": {
+  "sounds": [
+   "standarts:voice_dc"
+  ]
+ },
+ "voice_ora": {
+  "sounds": [
+   "standarts:voice_ora"
+  ]
+ },
+ "voice_serious": {
+  "sounds": [
+   "standarts:voice_serious"
+  ]
+ },
+ "voice_summon": {
+  "sounds": [
+   "standarts:voice_summon"
+  ]
+ }
+}
