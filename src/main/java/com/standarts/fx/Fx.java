@@ -38,12 +38,17 @@ public final class Fx {
 
     /** Expanding ring for big punches. */
     public static void shockwave(ServerLevel l, Vec3 p) {
+        play(l, p, ModSounds.SHOCKWAVE, 0.55f, 0.9f + l.getRandom().nextFloat() * 0.2f);
         l.sendParticles(ModParticles.SHOCKWAVE, p.x, p.y, p.z, 1, 0, 0, 0, 0.0);
     }
 
     // ---------- stand (YBA-style) ----------
     /** Summon / dismiss: sparkle burst, orange flames, menacing marks, double ring, light rays. */
-    public static void summon(ServerLevel l, Vec3 p) {
+    public static void summon(ServerLevel l, Vec3 p) { summon(l, p, true); }
+
+    public static void summon(ServerLevel l, Vec3 p, boolean in) {
+        play(l, p, in ? ModSounds.INDIV_SUMMON : ModSounds.INDIV_DISMISS, 1f, 1f);
+        if (in) play(l, p, ModSounds.VOICE_SUMMON, 1f, 1f);
         l.sendParticles(ModParticles.SUMMON, p.x, p.y + 0.3, p.z, 24, 0.7, 0.4, 0.7, 0.1);
         l.sendParticles(ModParticles.FLAME, p.x, p.y + 0.2, p.z, 20, 0.6, 0.3, 0.6, 0.06);
         l.sendParticles(ModParticles.MENACE, p.x, p.y + 1.0, p.z, 8, 1.0, 0.8, 1.0, 0.02);
@@ -111,6 +116,11 @@ public final class Fx {
     public static void flash(ServerPlayer p) { ServerPlayNetworking.send(p, new FxPayload(4, 0)); }
     /** 1 = Death Counter (kanji + fist), 2 = Omni-Directional (fist swarm). */
     public static void cutscene(ServerPlayer p, int kind) { ServerPlayNetworking.send(p, new FxPayload(kind, 0)); }
+
+    /** Plays one of the mod's custom sounds (vol/pitch adjustable). */
+    public static void play(ServerLevel l, Vec3 p, SoundEvent s, float vol, float pitch) {
+        l.playSound(null, p.x, p.y, p.z, s, SoundSource.PLAYERS, vol, pitch);
+    }
 
     public static void sound(ServerLevel l, Vec3 p, SoundEvent s, float pitch) {
         l.playSound(null, p.x, p.y, p.z, s, SoundSource.PLAYERS, 1.0f, pitch);
