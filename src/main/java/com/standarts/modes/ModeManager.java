@@ -1,6 +1,7 @@
 package com.standarts.modes;
 
 import com.standarts.fx.Fx;
+import com.standarts.fx.ModSounds;
 import com.standarts.net.ActionPayload;
 import com.standarts.stand.StandEntity;
 import com.standarts.stand.StandManager;
@@ -86,7 +87,11 @@ public final class ModeManager {
     public static void hurt(ServerPlayer p, LivingEntity t, float dmg) {
         if (p.level() instanceof ServerLevel sl) t.hurtServer(sl, sl.damageSources().playerAttack(p), dmg);
         PS s = STATE.get(p.getUUID()); // dealing damage fills the Saitama ultimate bar / gives Sonic rings
-        if (s != null && s.mode == GameMode.SONIC) { s.rings = Math.min(999, s.rings + 1); s.gauge = Math.min(100f, s.gauge + 8f); }
+        p.playNotifySound(ModSounds.HIT_CONFIRM, net.minecraft.sounds.SoundSource.PLAYERS, 0.3f, 1f);
+        if (s != null && s.mode == GameMode.SONIC) {
+            s.rings = Math.min(999, s.rings + 1); s.gauge = Math.min(100f, s.gauge + 8f);
+            p.playNotifySound(ModSounds.SONIC_RING, net.minecraft.sounds.SoundSource.PLAYERS, 0.5f, 1f + Math.min(0.6f, s.rings * 0.02f));
+        }
         if (s != null && s.mode == GameMode.SAITAMA && !s.awakened && t.getMaxHealth() > 0)
             s.ult = Math.min(100, s.ult + Math.round(Math.min(dmg, t.getMaxHealth()) / t.getMaxHealth() * 50f));
     }
@@ -159,19 +164,19 @@ public final class ModeManager {
         switch (a) {
             case ActionPayload.JUMP_AIR -> { // homing attack (jump again in air near an enemy)
                 LivingEntity t = frontTarget(p, 14);
-                if (t != null) { s.homing = t.getUUID(); s.homingT = 25; }
+                if (t != null) { s.homing = t.getUUID(); s.homingT = 25; Fx.play(sl, p.position(), ModSounds.SONIC_HOMING, 1f, 1f); }
             }
             case ActionPayload.SNEAK_AIR -> {
                 if (s.boosting) return; // Shift while boosting = drift
-                if (!p.onGround()) { s.pounding = true; push(p, new Vec3(0, -2.2, 0)); }              // stomp
-                else if ((arg & 4) != 0 && cd(p, "slide", 20)) { s.spin = 10; s.spinDir = flatLook(p); s.spinSpeed = 1.0f; } // slide
+                if (!p.onGround()) { s.pounding = true; push(p, new Vec3(0, -2.2, 0)); Fx.play(sl, p.position(), ModSounds.SONIC_STOMP, 1f, 1f); }              // stomp
+                else if ((arg & 4) != 0 && cd(p, "slide", 20)) { s.spin = 10; s.spinDir = flatLook(p); s.spinSpeed = 1.0f; Fx.play(sl, p.position(), ModSounds.SONIC_SLIDE, 1f, 1f); } // slide
             }
-            case ActionPayload.SKILL1 -> { if (!s.boosting && s.gauge > 10) s.boosting = true; else s.boosting = false; } // boost toggle
+            case ActionPayload.SKILL1 -> { if (!s.boosting && s.gauge > 10) { s.boosting = true; Fx.play(sl, p.position(), ModSounds.SONIC_BOOST, 1f, 1f); } else s.boosting = false; } // boost toggle
             case ActionPayload.DASH -> { // quick step (side dodge)
                 if (arg != 0 && cd(p, "qstep", 10)) {
                     float yaw = p.getYRot() * (float) (Math.PI / 180.0);
                     Vec3 left = new Vec3(Math.cos(yaw), 0, Math.sin(yaw));
-                    push(p, left.scale(arg == 1 ? 1.1 : -1.1).add(0, 0.05, 0));
+                    push(p, left.scale(arg == 1 ? 1.1 : -1.1).add(0, 0.05, 0)); Fx.play(sl, p.position(), ModSounds.SONIC_QUICKSTEP, 1f, 1f);
                 }
             }
             default -> { } // TODO: drift, light speed dash, rings
@@ -186,29 +191,30 @@ public final class ModeManager {
             case ActionPayload.JUMP_GROUND -> { // arg bit1 = moving, bit2 = crouching
                 boolean moving = (arg & 4) != 0, crouch = (arg & 2) != 0;
                 Vec3 f = flatLook(p);
-                if (crouch && moving) { push(p, f.scale(1.15).add(0, 0.38, 0)); s.groundChain = 0; }        // long jump
-                else if (crouch) { push(p, f.scale(-0.25).add(0, 0.78, 0)); s.groundChain = 0; }            // backflip
+                if (crouch && moving) { push(p, f.scale(1.15).add(0, 0.38, 0)); s.groundChain = 0; Fx.play(sl, p.position(), ModSounds.MARIO_LONGJUMP, 1f, 1f); }        // long jump
+                else if (crouch) { push(p, f.scale(-0.25).add(0, 0.78, 0)); s.groundChain = 0; Fx.play(sl, p.position(), ModSounds.MARIO_JUMP, 1f, 0.8f); }            // backflip
                 else {
                     s.groundChain = (moving && n - s.lastLand <= 12) ? Math.min(s.groundChain + 1, 2) : 0;
-                    if (s.groundChain == 1) push(p, f.scale(0.22).add(0, 0.52, 0));                           // double jump
-                    else if (s.groundChain == 2) push(p, f.scale(0.25).add(0, 0.78, 0));                       // triple jump
+                    if (s.groundChain == 1) { push(p, f.scale(0.22).add(0, 0.52, 0)); Fx.play(sl, p.position(), ModSounds.MARIO_JUMP, 1f, 1.15f); }                           // double jump
+                    else if (s.groundChain == 2) { push(p, f.scale(0.25).add(0, 0.78, 0)); Fx.play(sl, p.position(), ModSounds.MARIO_JUMP, 1f, 1.35f); }                       // triple jump
                 }
             }
             case ActionPayload.JUMP_AIR -> { // wall kick (arg 1 = touching a wall)
-                if ((arg & 8) != 0 && cd(p, "wallkick", 6)) { push(p, flatLook(p).scale(-0.5).add(0, 0.65, 0)); p.resetFallDistance(); }
+                if ((arg & 8) != 0 && cd(p, "wallkick", 6)) { push(p, flatLook(p).scale(-0.5).add(0, 0.65, 0)); p.resetFallDistance(); Fx.play(sl, p.position(), ModSounds.MARIO_WALLKICK, 1f, 1f); }
             }
             case ActionPayload.SNEAK_AIR -> { // ground pound: spin-hover, then plunge
-                if (!p.onGround() && !s.pounding) { s.pounding = true; s.poundWait = 8; }
+                if (!p.onGround() && !s.pounding) { s.pounding = true; s.poundWait = 8; Fx.play(sl, p.position(), ModSounds.MARIO_POUND_SPIN, 1f, 1f); }
             }
             case ActionPayload.ATTACK -> {
                 if (!p.onGround()) { // dive
-                    if (cd(p, "dive", 15)) { push(p, flatLook(p).scale(1.1).add(0, -0.2, 0)); s.dive = 15; }
+                    if (cd(p, "dive", 15)) { push(p, flatLook(p).scale(1.1).add(0, -0.2, 0)); s.dive = 15; Fx.play(sl, p.position(), ModSounds.MARIO_DIVE, 1f, 1f); }
                 } else if (p.isSprinting()) { // slide kick
-                    if (cd(p, "slidekick", 25)) { s.spin = 8; s.spinDir = flatLook(p); s.spinSpeed = 0.9f; }
+                    if (cd(p, "slidekick", 25)) { s.spin = 8; s.spinDir = flatLook(p); s.spinSpeed = 0.9f; Fx.play(sl, p.position(), ModSounds.MARIO_KICK, 1f, 1f); }
                 } else if (cd(p, "punch", 5)) { // punch, punch, kick
                     if (n - s.lastHit > 20) s.combo = 0;
                     s.combo++; s.lastHit = n;
                     LivingEntity t = frontTarget(p, 2.8);
+                    Fx.play(sl, p.position(), s.combo >= 3 ? ModSounds.MARIO_KICK : ModSounds.MARIO_PUNCH, 1f, 1f);
                     boolean kick = s.combo >= 3;
                     if (t != null) {
                         t.invulnerableTime = 0; hurt(p, t, kick ? 4f : 2f);
@@ -222,20 +228,20 @@ public final class ModeManager {
                 if (cd(p, "wing", CAP_CD)) {
                     s.wingUntil = n + CAP_TICKS;
                     p.getAbilities().mayfly = true; p.onUpdateAbilities();
-                    p.sendSystemMessage(Component.literal("Wing Cap!"));
+                    p.sendSystemMessage(Component.literal("Wing Cap!")); Fx.play(sl, p.position(), ModSounds.MARIO_CAP, 1f, 1f);
                 }
             }
             case ActionPayload.SKILL2 -> { // Metal Cap: invulnerable, breathes underwater
                 if (cd(p, "metal", CAP_CD)) {
                     p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, CAP_TICKS, 4));
                     p.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, CAP_TICKS, 0));
-                    p.sendSystemMessage(Component.literal("Metal Cap!"));
+                    p.sendSystemMessage(Component.literal("Metal Cap!")); Fx.play(sl, p.position(), ModSounds.MARIO_CAP, 1f, 0.8f);
                 }
             }
             case ActionPayload.SKILL3 -> { // Vanish Cap: invisible
                 if (cd(p, "vanish", CAP_CD)) {
                     p.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, CAP_TICKS, 0));
-                    p.sendSystemMessage(Component.literal("Vanish Cap!"));
+                    p.sendSystemMessage(Component.literal("Vanish Cap!")); Fx.play(sl, p.position(), ModSounds.MARIO_CAP, 1f, 1.25f);
                 }
             }
             default -> { }
@@ -266,12 +272,12 @@ public final class ModeManager {
                     Fx.burst(sl, t.getBoundingBox().getCenter(), last ? 20 : 6, 0.3);
                     if (t.isDeadOrDying()) finisher(p, t, 0);
                 }
-                Fx.sound(sl, p.position(), SoundEvents.PLAYER_ATTACK_STRONG, last ? 0.8f : 1.2f);
+                Fx.play(sl, p.position(), ModSounds.SAI_M1, 1f, last ? 0.75f : 1.1f);
                 if (last) { s.combo = 0; CD.put(p.getUUID() + "m1", n + 16); } // end-lag
             }
             case ActionPayload.DASH -> { // Q + direction (front / side / back)
                 if (cd(p, "dash", 40)) {
-                    push(p, dashDir(p, arg).scale(1.9).add(0, 0.1, 0));
+                    push(p, dashDir(p, arg).scale(1.9).add(0, 0.1, 0)); Fx.play(sl, p.position(), ModSounds.SAI_DASH, 1f, 1f);
                     p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 8, 4, false, false, false));
                     Fx.burst(sl, p.position().add(0, 0.5, 0), 15, 0.4);
                 }
@@ -279,7 +285,7 @@ public final class ModeManager {
             case ActionPayload.SKILL1 -> { // 1: Normal Punch (31%, 20s) + Shock Wave at long range (10.5%)
                 if (!cd(p, "np", NP_CD)) return;
                 LivingEntity t = frontTarget(p, 8);
-                Fx.sound(sl, p.position(), SoundEvents.PLAYER_ATTACK_KNOCKBACK, 0.6f);
+                Fx.play(sl, p.position(), ModSounds.SAI_NP, 1f, 1f);
                 if (t == null) return;
                 Vec3 dir = aim(p, t);
                 t.invulnerableTime = 0;
@@ -287,12 +293,12 @@ public final class ModeManager {
                     pct(p, t, NP_DMG); push(t, dir.scale(2.8).add(0, 0.6, 0));
                     Vec3 c = t.getBoundingBox().getCenter();
                     Fx.burst(sl, c, 50, 0.6); Fx.shockwave(sl, c); Fx.debris(sl, t.position(), 30, 1.2, 0.5); Fx.smoke(sl, c, 12);
-                    TRAILS.put(t.getUUID(), 25); Fx.shake(p, 4);
+                    TRAILS.put(t.getUUID(), 25); Fx.shake(p, 4); Fx.play(sl, t.position(), ModSounds.BIG_IMPACT, 0.9f, 1f);
                     if (t.isDeadOrDying()) finisher(p, t, 0);
                 }
                 else { pct(p, t, NP_SHOCK); push(t, dir.scale(1.2).add(0, 0.4, 0)); Fx.burst(sl, t.getBoundingBox().getCenter(), 20, 0.5); }
             }
-            case ActionPayload.SKILL2 -> { if (cd(p, "cp", CP_CD)) s.barrage = 40; } // 2: Consecutive Punches (up to 14.5%, 15s)
+            case ActionPayload.SKILL2 -> { if (cd(p, "cp", CP_CD)) { s.barrage = 40; Fx.play(sl, p.position(), ModSounds.SAI_CP, 1f, 1f); } } // 2: Consecutive Punches (up to 14.5%, 15s)
             case ActionPayload.SKILL3 -> { // 3: Shove (6.9%, 12.9% into a wall, 10s)
                 if (!cd(p, "shove", SHOVE_CD)) return;
                 LivingEntity t = frontTarget(p, 3.2);
@@ -300,7 +306,7 @@ public final class ModeManager {
                 Vec3 dir = aim(p, t);
                 t.invulnerableTime = 0;
                 pct(p, t, hitsWall(sl, t, dir) ? SHOVE_WALL : SHOVE_DMG);
-                push(t, dir.scale(1.8).add(0, 0.2, 0));
+                push(t, dir.scale(1.8).add(0, 0.2, 0)); Fx.play(sl, t.position(), ModSounds.SAI_SHOVE, 1f, 1f);
                 Vec3 c = t.getBoundingBox().getCenter();
                 Fx.burst(sl, c, 15, 0.4); Fx.shockwave(sl, c); Fx.smoke(sl, c, 8); TRAILS.put(t.getUUID(), 15);
                 if (hitsWall(sl, t, dir)) Fx.debris(sl, t.position().add(dir.scale(1.5)), 20, 0.8, 0.4);
@@ -313,7 +319,7 @@ public final class ModeManager {
                 Vec3 dir = aim(p, t);
                 t.invulnerableTime = 0;
                 pct(p, t, UPPER_DMG);
-                push(t, dir.scale(0.2).add(0, 1.3, 0));
+                push(t, dir.scale(0.2).add(0, 1.3, 0)); Fx.play(sl, t.position(), ModSounds.SAI_UPPER, 1f, 1f);
                 push(p, new Vec3(0, 0.6, 0));
                 Fx.burst(sl, t.getBoundingBox().getCenter(), 25, 0.5);
                 Fx.debris(sl, t.position(), 24, 0.7, 0.8); Fx.trail(sl, t.position().add(0, 1, 0)); TRAILS.put(t.getUUID(), 20);
@@ -349,15 +355,15 @@ public final class ModeManager {
             case 2 -> { Fx.shockwave(sl, c); Fx.smoke(sl, c, 24); Fx.debris(sl, t.position(), 24, 1.0, 0.4); Fx.shake(p, 5); }
             default -> { Fx.debris(sl, t.position(), 60, 0.8, 0.9); Fx.rays(sl, c, 14); Fx.shockwave(sl, c.add(0, 1, 0)); Fx.shake(p, 6); }
         }
-        Fx.sound(sl, c, SoundEvents.ANVIL_LAND, 0.6f);
+        Fx.play(sl, c, ModSounds.FINISHER, 1f, 1f);
     }
 
     /** Sonic Light Speed Dash (G): costs 10 rings, dashes in the direction you look. */
     private static void lightSpeedDash(ServerPlayer p, PS s) {
-        if (s.rings < 10) { p.displayClientMessage(Component.literal("Need 10 rings"), true); return; }
+        if (s.rings < 10) { p.sendOverlayMessage(Component.literal("Need 10 rings")); return; }
         if (!cd(p, "lsd", 40)) return;
         s.rings -= 10; s.lsd = 8; s.lsdDir = p.getLookAngle();
-        Fx.sound((ServerLevel) p.level(), p.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1.6f);
+        Fx.play((ServerLevel) p.level(), p.position(), ModSounds.SONIC_LSD, 1f, 1f);
     }
 
     /**
@@ -372,7 +378,7 @@ public final class ModeManager {
             if (n < s.iframesUntil) return true;
             if (s.rings > 0) {
                 Fx.burst((ServerLevel) p.level(), p.position().add(0, 1, 0), 60, 1.2);
-                s.rings = 0; s.iframesUntil = n + 60;
+                s.rings = 0; s.iframesUntil = n + 60; Fx.play((ServerLevel) p.level(), p.position(), ModSounds.SONIC_RING_LOSS, 1f, 1f);
                 return true;
             }
         } else if (s.mode == GameMode.MARIO) {
@@ -400,7 +406,7 @@ public final class ModeManager {
         if (s.mode != GameMode.SAITAMA || s.awakened || s.ult < 100) return;
         s.awakened = true; s.ult = 0;
         Fx.burst((ServerLevel) p.level(), p.position().add(0, 1, 0), 60, 1.0);
-        p.sendSystemMessage(Component.literal("Awakened!"));
+        p.sendSystemMessage(Component.literal("Awakened!")); Fx.play(sl, p.position(), ModSounds.AWAKEN, 1f, 1f);
         StandManager.sync(p);
     }
 
@@ -441,7 +447,8 @@ public final class ModeManager {
             }
             default -> { }
         }
-        Fx.sound(sl, pc, SoundEvents.ANVIL_LAND, 0.5f);
+        Fx.play(sl, pc, slot == 0 ? ModSounds.DC_STANCE : slot == 1 ? ModSounds.TABLE_FLIP : slot == 2 ? ModSounds.SERIOUS_PUNCH : ModSounds.OMNI, 1f, 1f);
+        if (slot == 2) Fx.play(sl, pc, ModSounds.VOICE_SERIOUS, 1f, 1f);
         s.ult = 0;
         StandManager.sync(p);
     }
@@ -464,6 +471,7 @@ public final class ModeManager {
             Fx.shockwave(sl, c); Fx.shockwave(sl, c.add(0, 0.8, 0)); Fx.shockwave(sl, c.add(0, 1.6, 0));
             Fx.debrisRing(sl, att.position(), 48, 0.9); Fx.debris(sl, att.position(), 60, 2.0, 0.8);
             Fx.dcAura(sl, p.position()); Fx.shake(p, 14);
+            Fx.play(sl, p.position(), ModSounds.DC_HIT, 1f, 1f); Fx.play(sl, p.position(), ModSounds.VOICE_DC, 1f, 1f);
         }
         s.counterUntil = 0;
         return true;
@@ -512,7 +520,7 @@ public final class ModeManager {
                     Fx.trail(sl, p.position().add(0, 1, 0));
                     if (--s.lsd == 0) push(p, s.lsdDir.scale(0.5));
                 }
-                if (n % 5 == 0) p.displayClientMessage(Component.literal("Rings " + s.rings + "   Boost " + (int) s.gauge), true);
+                if (n % 5 == 0) p.sendOverlayMessage(Component.literal("Rings " + s.rings + "   Boost " + (int) s.gauge));
                 slideTick(p, s, sl, 3f);
                 if (g && s.pounding) { // stomp landing
                     s.pounding = false;
@@ -532,13 +540,13 @@ public final class ModeManager {
             case MARIO -> {
                 p.resetFallDistance(); // placeholder; stomp below uses a per-tick fall check
                 if (s.wedges < 8 && n - s.lastHurt > 200 && n % 100 == 0) s.wedges++; // slow recovery
-                if (n % 5 == 0) p.displayClientMessage(Component.literal("Power " + "\u25A0".repeat(s.wedges) + "\u25A1".repeat(8 - s.wedges)), true);
+                if (n % 5 == 0) p.sendOverlayMessage(Component.literal("Power " + "\u25A0".repeat(s.wedges) + "\u25A1".repeat(8 - s.wedges)));
                 if (s.pounding) {
                     if (s.poundWait > 0) { push(p, Vec3.ZERO); if (--s.poundWait == 0) push(p, new Vec3(0, -2.0, 0)); if (g) s.pounding = false; }
                     else if (g) { // ground pound shockwave
                         s.pounding = false; s.lastLand = n;
                         for (LivingEntity e : near(p, 3)) { hurt(p, e, 5f); push(e, new Vec3(0, 0.6, 0)); }
-                        Fx.burst(sl, p.position().add(0, 0.2, 0), 40, 1.0);
+                        Fx.burst(sl, p.position().add(0, 0.2, 0), 40, 1.0); Fx.play(sl, p.position(), ModSounds.MARIO_POUND_LAND, 1f, 1f);
                     }
                 }
                 if (s.dive > 0) { for (LivingEntity e : near(p, 1.3)) hurt(p, e, 3f); s.dive--; }
@@ -547,7 +555,7 @@ public final class ModeManager {
                     AABB feet = p.getBoundingBox().move(0, -0.7, 0);
                     for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, feet, x -> x != p && x.isAlive() && !(x instanceof StandEntity))) {
                         hurt(p, e, 4f); push(p, new Vec3(0, 0.8, 0)); s.pounding = false;
-                        Fx.sound(sl, p.position(), SoundEvents.PLAYER_ATTACK_CRIT, 1.5f);
+                        Fx.play(sl, p.position(), ModSounds.MARIO_STOMP, 1f, 1f);
                         break;
                     }
                 }
