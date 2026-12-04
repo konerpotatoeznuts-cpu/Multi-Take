@@ -17,6 +17,8 @@ public final class Cutscene {
     private static final Identifier DEATH = id("textures/gui/death.png"), FIST = id("textures/gui/cut_fist.png"), LINES = id("textures/gui/speedlines.png");
     private static final Random RNG = new Random();
     private static int kind = 0, age = 0, flash = 0, shake = 0, shakeLen = 1, shakeAmp = 0;
+    private static int signal = -1, banner = -1, bannerAge = 0;
+    private static final Identifier[] BANNERS = {id("textures/gui/banner_coin.png"), id("textures/gui/banner_start.png"), id("textures/gui/banner_over.png"), id("textures/gui/banner_win.png")};
     private static float offY, offX;
 
     private static Identifier id(String p) { return Identifier.fromNamespaceAndPath("standarts", p); }
@@ -31,6 +33,8 @@ public final class Cutscene {
             case 1, 2 -> { kind = k; age = 0; }
             case 3 -> { shakeAmp = Math.max(shakeAmp, arg); shakeLen = 6 + arg; shake = shakeLen; }
             case 4 -> flash = 6;
+            case 5 -> signal = arg;
+            case 6 -> { banner = arg; bannerAge = 0; }
             default -> { }
         }
     }
@@ -43,6 +47,7 @@ public final class Cutscene {
             if (age > len()) kind = 0;
         }
         if (flash > 0) flash--;
+        if (banner >= 0 && ++bannerAge > 70) banner = -1;
         float dy = 0, dx = 0;
         if (shake > 0) {
             float a = shakeAmp * 0.12f * (shake / (float) Math.max(1, shakeLen));
@@ -61,9 +66,28 @@ public final class Cutscene {
         g.blit(RenderPipelines.GUI_TEXTURED, id, x, y, 0f, 0f, w, h, 512, 512, 512, 512);
     }
 
+    /** Retro banners (INSERT COIN, GAME START...) and the signal meter. */
+    private static void drawOverlay(GuiGraphicsExtractor g, int w, int h) {
+        Minecraft mc = Minecraft.getInstance();
+        if (banner >= 0 && banner < BANNERS.length) {
+            float k = Math.min(1f, Math.min(bannerAge / 6f, (70 - bannerAge) / 10f));
+            if (k > 0.05f && bannerAge % 6 != 5) { // tiny flicker for the arcade feel
+                int bw = (int) (w * 0.6f * (0.8f + 0.2f * k)), bh = bw / 4;
+                g.blit(RenderPipelines.GUI_TEXTURED, BANNERS[banner], (w - bw) / 2, (int) (h * 0.16f), 0f, 0f, bw, bh, 512, 128, 512, 128);
+            }
+        }
+        if (StandArtsClient.summoned && signal >= 0) {
+            int x = 8, y = 20, seg = signal / 10;
+            int col = signal > 60 ? 0xFF39FF14 : (signal > 30 ? 0xFFFFD700 : 0xFFFF2020);
+            g.text(mc.font, "SIGNAL", x, y - 10, 0xFFFFFFFF, false);
+            for (int i = 0; i < 10; i++) g.fill(x + i * 7, y, x + i * 7 + 5, y + 6, i < seg ? col : 0x66000000);
+        }
+    }
+
     private static void draw(GuiGraphicsExtractor g) {
         int w = g.guiWidth(), h = g.guiHeight();
         if (flash > 0) g.fill(0, 0, w, h, ((int) (255f * flash / 6f) << 24) | 0xFFFFFF);
+        drawOverlay(g, w, h);
         if (kind == 0) return;
         int len = len();
         float fade = Math.min(1f, Math.min(age / 4f, (len - age) / 6f));

@@ -81,6 +81,8 @@ public final class Binds {
                 case DASH, ULT -> mode != 0;
                 case SKILL1, SKILL2, SKILL3, SKILL4 -> mode == 1 || mode == 2;
                 case MOVE1, MOVE2, MOVE3, MOVE4 -> mode == 3;
+                case ITEMS -> mode != 0;
+                case COIN -> summoned;
             };
             int k = MAP.get(a).key;
             if (active && k > 0 && !Keys.isModifier(k)) out.add(k);

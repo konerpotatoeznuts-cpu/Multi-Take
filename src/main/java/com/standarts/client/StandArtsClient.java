@@ -184,6 +184,12 @@ public class StandArtsClient implements ClientModInitializer {
 
         // --- rebindable bindings ---
         if (Binds.fired(Act.SUMMON)) send(ActionPayload.SUMMON);
+        if (mode != 0 && Binds.fired(Act.ITEMS)) { // Game Items menu (sub-ability)
+            String[] lb = com.standarts.modes.GameItems.labels(mode);
+            if (lb.length > 0) mc.gui.setScreen(new ListScreen("Game Items", lb, i -> send(ActionPayload.ITEM_USE, i)));
+        }
+        if (summoned && Binds.fired(Act.COIN)) // Insert Coin (signature technique)
+            mc.gui.setScreen(new ListScreen("Insert Coin: choose a game", com.standarts.modes.GameItems.COIN_GAMES, i -> send(ActionPayload.COIN, i)));
         if (summoned) {
             if (Binds.fired(Act.BARRAGE)) send(ActionPayload.RUSH);
             if (Binds.fired(Act.NICE_GUTS)) send(ActionPayload.LAUNCH);
