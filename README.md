@@ -3,7 +3,7 @@
 ## Controls (all rebindable: press K, or Controls > Stand Arts Controls)
 | Action | Default | Geyser / Bedrock gesture |
 |---|---|---|
-| Summon / dismiss Indiv | **G** | summon: double Shift, Jump, Right-click; dismiss: double Shift + Right-click |
+| Summon / dismiss Digital World | **G** | summon: double Shift, Jump, Right-click; dismiss: double Shift + Right-click |
 | Indiv Barrage | **E** | Shift + Right-click |
 | Nice Guts... | **T** | double Shift + Left-click |
 | Game menu | **B** | double Shift + Jump |
@@ -60,3 +60,20 @@ Replace the PNGs (same names) to restyle them; add more frames to a particle's J
 Summon: sparkles, orange flames, floating menacing marks, double ring, light rays, small shake. Idle: orange aura. Indiv Barrage: afterimage fists, "ORA!" text on every hit, flash on start.
 Stand M1: "ORA!" text, 4th hit ring. Nice Guts...: debris ring + shockwave + shake on the smash.
 Art: `assets/standarts/textures/particle/*.png` and `textures/gui/*.png` (death.png, cut_fist.png, speedlines.png) - replace with your own to restyle.
+
+## Sound effects
+45 original sounds (synthesized, no samples from any game or video) in `assets/standarts/sounds/*.ogg`, registered in `fx/ModSounds.java` and mapped in `sounds.json` (same names).
+- **Indiv / Digital World:** retro 8-bit - `indiv_summon`, `indiv_dismiss`, `indiv_barrage`, `indiv_hit`, `indiv_m1`, `indiv_stab`, `indiv_smash`.
+- **Sonic:** `sonic_ring`, `sonic_ring_loss`, `sonic_boost`, `sonic_homing`, `sonic_slide`, `sonic_stomp`, `sonic_quickstep`, `sonic_lsd`.
+- **Mario:** `mario_jump` (pitched up for double/triple), `mario_longjump`, `mario_wallkick`, `mario_pound_spin`, `mario_pound_land`, `mario_dive`, `mario_punch`, `mario_kick`, `mario_stomp`, `mario_cap`.
+- **Saitama:** `sai_m1`, `sai_dash`, `sai_np`, `big_impact`, `sai_cp`, `sai_shove`, `sai_upper`, `finisher`, `awaken`, `dc_stance`, `dc_hit`, `table_flip`, `serious_punch`, `omni`.
+- **Shared:** `shockwave` (plays with every ring), `hit_confirm` (soft tick for the attacker on every hit).
+- **Voice slots (silent placeholders - replace with your own files, same names, .ogg mono):** `voice_ora` (barrage start), `voice_summon`, `voice_dc` (Death Counter trigger), `voice_serious` (Serious Punch).
+To swap any sound, overwrite its .ogg with yours (Ogg Vorbis, mono for positional audio) - no code change needed. To add a new one: add the file, a `sounds.json` entry, and a line in `ModSounds`.
+
+## Game Items, Signal, Insert Coin, Digital World look
+- **Y** = Game Items menu (Sonic: Ring Box, Speed Shoes, Invincibility, Chaos Emerald; Mario: Super Mushroom, Fire Flower, Super Star, 1-Up; Saitama: Training Weights, Energy Drink, Serious Orb).
+  Items are temporary and vanish when the game is switched. Each costs food: low food = hungry, dizzy and slow, 0 = collapse.
+- **I** = Insert Coin (stand must be out, 5 min cooldown): 10-block zone for 15 s with Sonic / Mario / Saitama / Tetris / RPG rules, neon arcade border, INSERT COIN / GAME START / GAME OVER banners.
+- **Signal** (top-left bar while the stand is out): drops from damage, low health, low food, nausea/blindness. Low signal = LAG (inputs dropped) and corruption.
+- Placeholder stand: robot-visor head, antenna, orbiting pixel cubes, scan ring, color glitch flicker, gold name tag, GAME START banner on summon.
