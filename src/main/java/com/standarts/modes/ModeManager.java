@@ -48,6 +48,7 @@ public final class ModeManager {
         boolean boosting; float gauge = 100f;
         int dive; long wingUntil;
         long counterUntil; int barrage; boolean awakened; int ult, lastSentUlt;
+        long fireUntil; boolean oneUp; // Game Items
         int rings; long iframesUntil; Vec3 boostDir = Vec3.ZERO; int lsd; Vec3 lsdDir = Vec3.ZERO; // Sonic
         int wedges = 8; long lastHurt; // Mario power meter
     }
@@ -138,7 +139,7 @@ public final class ModeManager {
     public static void select(ServerPlayer p, int idx) {
         GameMode[] v = GameMode.values();
         if (idx < 0 || idx >= v.length) return;
-        PS s = st(p); endWing(p, s);
+        PS s = st(p); endWing(p, s); clearItems(p);
         s.mode = v[idx]; s.combo = 0; s.spin = 0; s.homing = null; s.barrage = 0; s.pounding = false;
         s.boosting = false; s.gauge = 100f; s.dive = 0; s.awakened = false; s.ult = 0; s.counterUntil = 0;
         s.rings = 0; s.boostDir = Vec3.ZERO; s.lsd = 0; s.wedges = 8; s.iframesUntil = 0;
@@ -206,6 +207,7 @@ public final class ModeManager {
                 if (!p.onGround() && !s.pounding) { s.pounding = true; s.poundWait = 8; Fx.play(sl, p.position(), ModSounds.MARIO_POUND_SPIN, 1f, 1f); }
             }
             case ActionPayload.ATTACK -> {
+                if (s.fireUntil > n && cd(p, "fireball", 8)) fireShot(p);
                 if (!p.onGround()) { // dive
                     if (cd(p, "dive", 15)) { push(p, flatLook(p).scale(1.1).add(0, -0.2, 0)); s.dive = 15; Fx.play(sl, p.position(), ModSounds.MARIO_DIVE, 1f, 1f); }
                 } else if (p.isSprinting()) { // slide kick
@@ -329,6 +331,35 @@ public final class ModeManager {
         }
     }
 
+    // ---------- Game Items support ----------
+    public static void addRings(ServerPlayer p, int n) { PS s = st(p); s.rings = Math.min(999, s.rings + n); }
+    public static void fillBoost(ServerPlayer p) { st(p).gauge = 100f; }
+    public static void addWedges(ServerPlayer p, int n) { PS s = st(p); s.wedges = Math.min(8, s.wedges + n); }
+    public static void fireFlower(ServerPlayer p, int ticks) { st(p).fireUntil = now(p) + ticks; }
+    public static void oneUp(ServerPlayer p) { st(p).oneUp = true; }
+    public static void addUlt(ServerPlayer p, int n) {
+        PS s = st(p);
+        if (s.mode == GameMode.SAITAMA && !s.awakened) { s.ult = Math.min(100, s.ult + n); StandManager.sync(p); }
+    }
+
+    /** Items vanish when the game is switched. */
+    private static void clearItems(ServerPlayer p) {
+        PS s = st(p);
+        s.fireUntil = 0; s.oneUp = false;
+        p.removeEffect(MobEffects.SPEED); p.removeEffect(MobEffects.RESISTANCE); p.removeEffect(MobEffects.GLOWING);
+        p.removeEffect(MobEffects.REGENERATION); p.removeEffect(MobEffects.ABSORPTION);
+    }
+
+    /** Fire Flower: a ranged fire shot on every attack while it lasts. */
+    private static void fireShot(ServerPlayer p) {
+        ServerLevel sl = (ServerLevel) p.level();
+        Vec3 eye = p.getEyePosition(), look = p.getLookAngle();
+        for (int i = 1; i < 14; i++) { Vec3 q = eye.add(look.scale(i)); sl.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME, q.x, q.y, q.z, 2, 0.1, 0.1, 0.1, 0.01); }
+        LivingEntity t = frontTarget(p, 14);
+        if (t != null) { hurt(p, t, 4f); t.igniteForSeconds(3); Fx.burst(sl, t.getBoundingBox().getCenter(), 10, 0.3); }
+        Fx.play(sl, p.position(), ModSounds.SONIC_HOMING, 0.8f, 1.5f);
+    }
+
     private static final Map<UUID, Integer> TRAILS = new HashMap<>();
 
     /** Smoke trail behind launched targets; called once per server tick. */
@@ -385,7 +416,10 @@ public final class ModeManager {
             if (n < s.iframesUntil || p.hasEffect(MobEffects.RESISTANCE)) return true; // Metal Cap = invulnerable
             s.wedges -= amount >= 8 ? 3 : (amount >= 4 ? 2 : 1);
             s.iframesUntil = n + 30; s.lastHurt = n;
-            if (s.wedges <= 0) {
+            if (s.wedges <= 0 && s.oneUp) {
+                s.oneUp = false; s.wedges = 8;
+                p.sendOverlayMessage(Component.literal("1-UP!"));
+            } else if (s.wedges <= 0) {
                 s.wedges = 8;
                 ServerLevel sl = (ServerLevel) p.level();
                 p.hurtServer(sl, sl.damageSources().genericKill(), 10000f);
@@ -396,9 +430,13 @@ public final class ModeManager {
     }
 
     /** Taking damage also fills the Saitama ultimate bar. */
-    public static void onDamaged(ServerPlayer p, float amount) {
+    public static void onDamaged(ServerPlayer p, float amount) { /* ult bar now fills from onTaken (damage actually taken) */ }
+
+    /** Damage actually taken (after armor/absorption) also fills the Saitama ultimate bar. */
+    public static void onTaken(ServerPlayer p, float taken) {
         PS s = st(p);
-        if (s.mode == GameMode.SAITAMA && !s.awakened) s.ult = Math.min(100, s.ult + Math.round(amount / p.getMaxHealth() * 75f));
+        if (s.mode == GameMode.SAITAMA && !s.awakened && taken > 0)
+            s.ult = Math.min(100, s.ult + Math.round(taken / p.getMaxHealth() * 75f));
     }
 
     /** G with a full bar: awaken. Keys 1-4 then become the four ultimates; using one ends the awakening. */
