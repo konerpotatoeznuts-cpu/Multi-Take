@@ -34,6 +34,7 @@ public final class StandManager {
             n.setPos(p.getX(), p.getY(), p.getZ());
             sl.addFreshEntity(n);
             com.standarts.fx.Fx.summon(sl, p.position());
+            com.standarts.fx.Fx.banner(p, 1);
             com.standarts.fx.Fx.shake(p, 3);
             STANDS.put(p.getUUID(), n.getUUID());
         }

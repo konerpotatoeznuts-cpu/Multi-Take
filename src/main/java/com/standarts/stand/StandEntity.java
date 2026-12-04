@@ -31,12 +31,13 @@ public class StandEntity extends ArmorStand {
     public StandEntity(EntityType<StandEntity> type, Level level) {
         super(type, level);
         setShowArms(true);
-        setCustomName(Component.literal("Digital World"));
-        setCustomNameVisible(false);
+        setCustomName(Component.literal("\u00a76\u300cDigital World\u300d"));
+        setCustomNameVisible(true);
         setNoBasePlate(true);
         setNoGravity(true);
         setInvulnerable(true);
-        setItemSlot(EquipmentSlot.HEAD, dyed(Items.LEATHER_HELMET, 0x3A3A3A));
+        setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.OBSERVER));          // robot-visor head
+        setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.LIGHTNING_ROD)); // tactical antenna
         setItemSlot(EquipmentSlot.CHEST, dyed(Items.LEATHER_CHESTPLATE, 0xFF8C1A));
         setItemSlot(EquipmentSlot.LEGS, dyed(Items.LEATHER_LEGGINGS, 0xFF8C1A));
         setItemSlot(EquipmentSlot.FEET, dyed(Items.LEATHER_BOOTS, 0x3A3A3A));
@@ -57,6 +58,9 @@ public class StandEntity extends ArmorStand {
         super.tick();
         if (level().isClientSide()) return;
         if (tickCount % 4 == 0) com.standarts.fx.Fx.aura((ServerLevel) level(), position()); // YBA-style idle aura
+        com.standarts.fx.Fx.standAura((ServerLevel) level(), position(), tickCount);     // orbiting pixel cubes + scan ring
+        int gp = tickCount % 90;
+        if (gp == 0) glitch(1); else if (gp == 2) glitch(2); else if (gp == 4) glitch(0);
         ServerPlayer owner = ((ServerLevel) level()).getServer().getPlayerList().getPlayer(ownerId);
         if (owner == null || !owner.isAlive() || owner.level() != level()) { discard(); return; }
         if (run != null) {
@@ -69,6 +73,18 @@ public class StandEntity extends ArmorStand {
             place(pos, owner.getYRot());
             play("stand_idle", tickCount);
         }
+    }
+
+    /** Glitch flicker: swaps the armor colors for a few ticks (0 = normal). */
+    private void glitch(int phase) {
+        int a, b, c;
+        if (phase == 1) { a = 0x00FFFF; b = 0xFF00FF; c = 0x39FF14; }
+        else if (phase == 2) { a = 0x39FF14; b = 0x111111; c = 0xFF00FF; }
+        else { a = 0xFF8C1A; b = 0xFF8C1A; c = 0x3A3A3A; }
+        setItemSlot(EquipmentSlot.CHEST, dyed(Items.LEATHER_CHESTPLATE, a));
+        setItemSlot(EquipmentSlot.LEGS, dyed(Items.LEATHER_LEGGINGS, b));
+        setItemSlot(EquipmentSlot.FEET, dyed(Items.LEATHER_BOOTS, c));
+        if (phase != 0 && level() instanceof ServerLevel sl) com.standarts.fx.Fx.glitch(sl, position().add(0, 1, 0));
     }
 
     public void place(Vec3 p, float yaw) {
