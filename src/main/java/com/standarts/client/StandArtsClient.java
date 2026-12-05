@@ -44,6 +44,7 @@ public class StandArtsClient implements ClientModInitializer {
     static int mode = 0; // 0 none, 1 sonic, 2 mario, 3 saitama
     static boolean awakened = false;
     static int ult = 0;
+    static int characterIdx = -1; // selected character (index into Characters.ALL), -1 = none
 
     private static final KeyMapping.Category CATEGORY =
             KeyMapping.Category.register(Identifier.fromNamespaceAndPath(StandArtsMod.MOD_ID, "main"));
@@ -77,7 +78,11 @@ public class StandArtsClient implements ClientModInitializer {
         Binds.load();
         FxParticle.registerAll();
         Cutscene.register();
-        ClientPlayNetworking.registerGlobalReceiver(com.standarts.net.FxPayload.TYPE, (payload, ctx) -> Cutscene.handle(payload.kind(), payload.arg()));
+        ClientPlayNetworking.registerGlobalReceiver(com.standarts.net.FxPayload.TYPE, (payload, ctx) -> {
+            if (payload.kind() == 7) ctx.client().gui.setScreen(new CharacterScreen(null));   // /character menu
+            else if (payload.kind() == 8) characterIdx = payload.arg() - 1;                    // selected character (0 = none)
+            else Cutscene.handle(payload.kind(), payload.arg());
+        });
         EntityRendererRegistry.register(StandArtsMod.STAND, ctx -> new ArmorStandRenderer(ctx));
         SaitamaHud.register();
         OPEN_CONTROLS = KeyMappingHelper.registerKeyMapping(
@@ -184,12 +189,13 @@ public class StandArtsClient implements ClientModInitializer {
 
         // --- rebindable bindings ---
         if (Binds.fired(Act.SUMMON)) send(ActionPayload.SUMMON);
+        if (Binds.fired(Act.CHARACTERS)) mc.gui.setScreen(new CharacterScreen(null));
         if (mode != 0 && Binds.fired(Act.ITEMS)) { // Game Items menu (sub-ability)
             String[] lb = com.standarts.modes.GameItems.labels(mode);
-            if (lb.length > 0) mc.gui.setScreen(new ListScreen("Game Items", lb, i -> send(ActionPayload.ITEM_USE, i)));
+            if (lb.length > 0) mc.gui.setScreen(ListScreen.items(mode, i -> send(ActionPayload.ITEM_USE, i)));
         }
         if (summoned && Binds.fired(Act.COIN)) // Insert Coin (signature technique)
-            mc.gui.setScreen(new ListScreen("Insert Coin: choose a game", com.standarts.modes.GameItems.COIN_GAMES, i -> send(ActionPayload.COIN, i)));
+            mc.gui.setScreen(ListScreen.coin(i -> send(ActionPayload.COIN, i)));
         if (summoned) {
             if (Binds.fired(Act.BARRAGE)) send(ActionPayload.RUSH);
             if (Binds.fired(Act.NICE_GUTS)) send(ActionPayload.LAUNCH);

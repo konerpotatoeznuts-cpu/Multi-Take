@@ -19,7 +19,8 @@ public enum Act {
     MOVE3("Saitama Move 3", GLFW.GLFW_KEY_3),
     MOVE4("Saitama Move 4", GLFW.GLFW_KEY_4),
     ITEMS("Game Items Menu", GLFW.GLFW_KEY_Y),
-    COIN("Insert Coin (technique)", GLFW.GLFW_KEY_I);
+    COIN("Insert Coin (technique)", GLFW.GLFW_KEY_I),
+    CHARACTERS("Character Menu", GLFW.GLFW_KEY_J);
 
     public final String label;
     public final int defaultKey;
