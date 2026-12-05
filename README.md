@@ -77,3 +77,15 @@ To swap any sound, overwrite its .ogg with yours (Ogg Vorbis, mono for positiona
 - **I** = Insert Coin (stand must be out, 5 min cooldown): 10-block zone for 15 s with Sonic / Mario / Saitama / Tetris / RPG rules, neon arcade border, INSERT COIN / GAME START / GAME OVER banners.
 - **Signal** (top-left bar while the stand is out): drops from damage, low health, low food, nausea/blindness. Low signal = LAG (inputs dropped) and corruption.
 - Placeholder stand: robot-visor head, antenna, orbiting pixel cubes, scan ring, color glitch flicker, gold name tag, GAME START banner on summon.
+
+## Characters (OC roster)
+- **J** opens the character menu (pick one, read its details, select). Commands: `/character list`, `/character menu`, `/character select <id>`, `/character info <id>`, `/character clear`.
+- You must pick **Digital World** before you can summon its stand (press G). Switching or clearing a character dismisses the stand and resets the game mode. The choice is saved per player in `config/standarts-characters.json`.
+- **Adding an OC:** in `character/Characters.java` add a `CharacterDef` (id, display name, stand name, user, type, color, description, ability lines, `ready=true`, hooks for select/deselect).
+  Then gate that character's abilities with `Characters.isSelected(player, "your_id")`, like `StandManager.toggle` does for Digital World. "OC Slot 2" is a greyed-out placeholder.
+
+## Custom menus
+All menus use a shared neon arcade look (`client/UiKit.java`): animated grid + scanlines backdrop, glass panels with corner brackets, hover glow/shimmer, icon cards, glitch title banners.
+- **J / `/character menu`:** character select (cards + detail panel with portrait, stand, user, type, abilities, SELECT button).
+- **B:** game select (Sonic / Mario / Saitama cards, NO GAME reset). **Y:** Game Items (rarity-colored cards). **I:** Insert Coin (game cards).
+Art lives in `assets/standarts/textures/gui/` (`icon_*.png`, `portrait_<character id>.png`, `title_*.png`). To give a new OC a portrait, add `portrait_<id>.png` (64x64).
