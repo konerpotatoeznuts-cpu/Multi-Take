@@ -117,6 +117,21 @@ public final class Fx {
     /** 1 = Death Counter (kanji + fist), 2 = Omni-Directional (fist swarm). */
     public static void cutscene(ServerPlayer p, int kind) { ServerPlayNetworking.send(p, new FxPayload(kind, 0)); }
 
+    // ---------- Saitama / combat feel ----------
+    /** Cooldown for the HUD: slot 0-3 = moves, 4 = forward/back dash, 5 = side dash. */
+    public static void cooldown(ServerPlayer p, int slot, int ticks) {
+        ServerPlayNetworking.send(p, new FxPayload(9, slot * 100000 + Math.min(99999, ticks)));
+    }
+
+    /** Manga speed lines flashing over the owner's screen. */
+    public static void speedLines(ServerPlayer p) { ServerPlayNetworking.send(p, new FxPayload(11, 0)); }
+
+    /** Black Flash: black and red burst. */
+    public static void blackFlash(ServerLevel l, Vec3 p) {
+        pixels(l, p, 0x111111, 30, 0.5); pixels(l, p, 0xFF1010, 30, 0.5);
+        shockwave(l, p);
+    }
+
     // ---------- retro / Digital World ----------
     public static void pixels(ServerLevel l, Vec3 p, int color, int n, double spread) {
         l.sendParticles(new DustParticleOptions(color, 1.4f), p.x, p.y, p.z, n, spread, spread, spread, 0.0);
