@@ -18,6 +18,8 @@ public final class Cutscene {
     private static final Random RNG = new Random();
     private static int kind = 0, age = 0, flash = 0, shake = 0, shakeLen = 1, shakeAmp = 0;
     private static int signal = -1, banner = -1, bannerAge = 0;
+    private static final int[] cd = new int[6]; // cooldown ticks: 0-3 moves, 4 dash fwd/back, 5 side dash
+    private static int lines;
     private static final Identifier[] BANNERS = {id("textures/gui/banner_coin.png"), id("textures/gui/banner_start.png"), id("textures/gui/banner_over.png"), id("textures/gui/banner_win.png")};
     private static float offY, offX;
 
@@ -35,6 +37,8 @@ public final class Cutscene {
             case 4 -> flash = 6;
             case 5 -> signal = arg;
             case 6 -> { banner = arg; bannerAge = 0; }
+            case 9 -> { int slot = arg / 100000; if (slot >= 0 && slot < cd.length) cd[slot] = arg % 100000; }
+            case 11 -> lines = 18;
             default -> { }
         }
     }
@@ -48,6 +52,8 @@ public final class Cutscene {
         }
         if (flash > 0) flash--;
         if (banner >= 0 && ++bannerAge > 70) banner = -1;
+        for (int i = 0; i < cd.length; i++) if (cd[i] > 0) cd[i]--;
+        if (lines > 0) lines--;
         float dy = 0, dx = 0;
         if (shake > 0) {
             float a = shakeAmp * 0.12f * (shake / (float) Math.max(1, shakeLen));
@@ -66,9 +72,12 @@ public final class Cutscene {
         g.blit(RenderPipelines.GUI_TEXTURED, id, x, y, 0f, 0f, w, h, 512, 512, 512, 512);
     }
 
+    public static int cooldown(int slot) { return slot >= 0 && slot < cd.length ? cd[slot] : 0; }
+
     /** Retro banners (INSERT COIN, GAME START...) and the signal meter. */
     private static void drawOverlay(GuiGraphicsExtractor g, int w, int h) {
         Minecraft mc = Minecraft.getInstance();
+        if (lines > 0 && lines % 2 == 0) g.blit(RenderPipelines.GUI_TEXTURED, LINES, 0, 0, 0f, 0f, w, h, 512, 512, 512, 512); // manga speed lines
         if (banner >= 0 && banner < BANNERS.length) {
             float k = Math.min(1f, Math.min(bannerAge / 6f, (70 - bannerAge) / 10f));
             if (k > 0.05f && bannerAge % 6 != 5) { // tiny flicker for the arcade feel

@@ -29,7 +29,17 @@ public final class SaitamaHud {
             g.fill(x, y, x + bw, y + 2, accent);
             String label = (i + 1) + "  " + names[i];
             g.text(mc.font, label, x + bw / 2 - mc.font.width(label) / 2, y + 8, 0xFFFFFFFF, false);
+            int rem = StandArtsClient.awakened ? 0 : Cutscene.cooldown(i);
+            if (rem > 0) { // cooldown overlay with seconds left
+                g.fill(x, y, x + bw, y + 22, 0xCC000000);
+                String cdText = String.format("%.1f", rem / 20f);
+                g.text(mc.font, cdText, x + bw / 2 - mc.font.width(cdText) / 2, y + 8, 0xFFFFB0B0, false);
+            }
         }
+        int dfb = Cutscene.cooldown(4), dsd = Cutscene.cooldown(5);
+        String dashTxt = "DASH " + (dfb > 0 ? String.format("%.1fs", dfb / 20f) : "ready") + "    SIDE " + (dsd > 0 ? String.format("%.1fs", dsd / 20f) : "ready")
+                + "    F = block";
+        g.text(mc.font, dashTxt, x0, y - 20, 0xFFC9C9D4, false);
         // ultimate bar (press R when full)
         int by = y - 8;
         g.fill(x0, by, x0 + total, by + 5, 0xAA000000);

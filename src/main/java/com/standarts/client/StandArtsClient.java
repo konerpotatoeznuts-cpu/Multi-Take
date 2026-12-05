@@ -55,7 +55,9 @@ public class StandArtsClient implements ClientModInitializer {
 
     private static boolean pAtk, pUse, pShift, pJump;
     private static long tick, lastShift = -99, shiftArmed = -99, jumpDone = -99;
-    private static float facing;
+    private static float facing, facingPrev;
+    private static long dashFbReady, dashSideReady;
+    private static boolean blockHeld;
     private static boolean facingInit;
 
     private static void send(int action) { send(action, 0); }
@@ -113,6 +115,30 @@ public class StandArtsClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(StandArtsClient::onTick);
     }
 
+    private static int faceArg() { return (int) (Mth.wrapDegrees(facing) + 180) + 1; }
+
+    /**
+     * Saitama dash (Q + direction): the movement happens on the client instantly (no lag), the server handles
+     * cooldowns (forward/back 5s, side 2s), i-frames, the dash hit and the wall combo.
+     */
+    private static void saitamaDash(Options o, Player pl) {
+        boolean w = o.keyUp.isDown(), back = o.keyDown.isDown(), a = o.keyLeft.isDown(), d = o.keyRight.isDown();
+        int type = (a != d) ? 1 : (back && !w ? 2 : 0); // 0 forward, 1 side, 2 back
+        if (tick < (type == 1 ? dashSideReady : dashFbReady)) return;
+        double yaw = Math.toRadians(pl.getYRot());
+        double fx = -Math.sin(yaw), fz = Math.cos(yaw), lx = Math.cos(yaw), lz = Math.sin(yaw);
+        double dx, dz;
+        if (type == 1) { double sg = a ? 1 : -1; dx = lx * sg; dz = lz * sg; }
+        else if (type == 2) { dx = -fx; dz = -fz; }
+        else { dx = fx; dz = fz; }
+        if (type == 1) dashSideReady = tick + 40; else dashFbReady = tick + 100;
+        double sp = type == 1 ? 1.4 : 2.0;
+        pl.setDeltaMovement(dx * sp, Math.max(0.1, pl.getDeltaMovement().y), dz * sp);
+        float yawDeg = (float) (Mth.atan2(-dx, dz) * Mth.RAD_TO_DEG);
+        if (type == 0) facing = yawDeg;
+        send(ActionPayload.DASH, type * 1000 + (int) (Mth.wrapDegrees(yawDeg) + 180) + 1);
+    }
+
     private static boolean useLocked() {
         return mode == 3 || (summoned && Binds.gestures && shiftHeld());
     }
@@ -128,16 +154,17 @@ public class StandArtsClient implements ClientModInitializer {
             if (o.getCameraType() == CameraType.FIRST_PERSON) o.setCameraType(CameraType.THIRD_PERSON_BACK);
             pl.getInventory().setSelectedSlot(0); // number keys / scroll never change the held slot
             float cam = pl.getYRot();
-            if (!facingInit) { facing = cam; facingInit = true; }
+            if (!facingInit) { facing = cam; facingPrev = cam; facingInit = true; }
             int f = (o.keyUp.isDown() ? 1 : 0) - (o.keyDown.isDown() ? 1 : 0);
             int s = (o.keyLeft.isDown() ? 1 : 0) - (o.keyRight.isDown() ? 1 : 0);
             if (f != 0 || s != 0) {
                 double r = Math.toRadians(cam);
                 double dx = -Math.sin(r) * f + Math.cos(r) * s, dz = Math.cos(r) * f + Math.sin(r) * s;
-                facing = Mth.approachDegrees(facing, (float) (Mth.atan2(-dx, dz) * Mth.RAD_TO_DEG), 35f);
+                facing = Mth.approachDegrees(facing, (float) (Mth.atan2(-dx, dz) * Mth.RAD_TO_DEG), 60f);
             }
-            pl.yBodyRotO = pl.yBodyRot; pl.yBodyRot = facing;   // body turns toward movement direction,
-            pl.yHeadRotO = pl.yHeadRot; pl.yHeadRot = facing;   // camera keeps free mouse-look
+            pl.yBodyRotO = facingPrev; pl.yBodyRot = facing;   // body turns toward movement direction (smooth: uses OUR previous value),
+            pl.yHeadRotO = facingPrev; pl.yHeadRot = facing;   // camera keeps free mouse-look
+            facingPrev = facing;
         }
 
         // --- no inventory while the stand is out ---
@@ -184,7 +211,7 @@ public class StandArtsClient implements ClientModInitializer {
         // --- left-click: stand M1 while the stand is out, otherwise the mode's own M1/attack ---
         if (atkE) {
             if (summoned) send(ActionPayload.STAND_M1);
-            else if (mode != 0) send(ActionPayload.ATTACK, flags(mc));
+            else if (mode != 0) send(ActionPayload.ATTACK, mode == 3 ? faceArg() : flags(mc));
         }
 
         // --- rebindable bindings ---
@@ -204,11 +231,15 @@ public class StandArtsClient implements ClientModInitializer {
         if (mode != 0) {
             if (Binds.fired(Act.ULT)) send(ActionPayload.ULT);
             if (Binds.fired(Act.DASH)) {
-                send(ActionPayload.DASH, mode == 3 ? (int) (Mth.wrapDegrees(facing) + 180) + 1
-                        : (o.keyLeft.isDown() ? 1 : (o.keyRight.isDown() ? 2 : 0)));
+                if (mode == 3) saitamaDash(o, pl);
+                else send(ActionPayload.DASH, o.keyLeft.isDown() ? 1 : (o.keyRight.isDown() ? 2 : 0));
             }
             Act[] set = mode == 3 ? MOVES : SKILLS;
-            for (int i = 0; i < 4; i++) if (Binds.fired(set[i])) send(ActionPayload.SKILL1 + i);
+            for (int i = 0; i < 4; i++) if (Binds.fired(set[i])) send(ActionPayload.SKILL1 + i, mode == 3 ? faceArg() : 0);
+            if (mode == 3) { // hold to block
+                boolean h = Binds.held(Act.BLOCK);
+                if (h != blockHeld) { blockHeld = h; send(h ? ActionPayload.BLOCK_ON : ActionPayload.BLOCK_OFF); }
+            }
         }
     }
 }

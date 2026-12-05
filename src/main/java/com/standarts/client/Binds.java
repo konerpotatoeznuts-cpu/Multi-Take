@@ -65,6 +65,9 @@ public final class Binds {
 
     public static boolean fired(Act a) { return fired[a.ordinal()]; }
 
+    /** True while the binding is held down. */
+    public static boolean held(Act a) { return prev[a.ordinal()]; }
+
     public static String describe(Act a) {
         B b = MAP.get(a);
         if (b.key < 0) return "None";
@@ -84,6 +87,7 @@ public final class Binds {
                 case ITEMS -> mode != 0;
                 case COIN -> summoned;
                 case CHARACTERS -> false;
+                case BLOCK -> mode == 3;
             };
             int k = MAP.get(a).key;
             if (active && k > 0 && !Keys.isModifier(k)) out.add(k);
