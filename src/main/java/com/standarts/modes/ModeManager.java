@@ -88,10 +88,10 @@ public final class ModeManager {
     public static void hurt(ServerPlayer p, LivingEntity t, float dmg) {
         if (p.level() instanceof ServerLevel sl) t.hurtServer(sl, sl.damageSources().playerAttack(p), dmg);
         PS s = STATE.get(p.getUUID()); // dealing damage fills the Saitama ultimate bar / gives Sonic rings
-        p.playNotifySound(ModSounds.HIT_CONFIRM, net.minecraft.sounds.SoundSource.PLAYERS, 0.3f, 1f);
+        Fx.play((ServerLevel) p.level(), p.position(), ModSounds.HIT_CONFIRM, 0.3f, 1f);
         if (s != null && s.mode == GameMode.SONIC) {
             s.rings = Math.min(999, s.rings + 1); s.gauge = Math.min(100f, s.gauge + 8f);
-            p.playNotifySound(ModSounds.SONIC_RING, net.minecraft.sounds.SoundSource.PLAYERS, 0.5f, 1f + Math.min(0.6f, s.rings * 0.02f));
+            Fx.play((ServerLevel) p.level(), p.position(), ModSounds.SONIC_RING, 0.5f, 1f + Math.min(0.6f, s.rings * 0.02f));
         }
         if (s != null && s.mode == GameMode.SAITAMA && !s.awakened && t.getMaxHealth() > 0)
             s.ult = Math.min(100, s.ult + Math.round(Math.min(dmg, t.getMaxHealth()) / t.getMaxHealth() * 50f));
@@ -444,7 +444,7 @@ public final class ModeManager {
         if (s.mode != GameMode.SAITAMA || s.awakened || s.ult < 100) return;
         s.awakened = true; s.ult = 0;
         Fx.burst((ServerLevel) p.level(), p.position().add(0, 1, 0), 60, 1.0);
-        p.sendSystemMessage(Component.literal("Awakened!")); Fx.play(sl, p.position(), ModSounds.AWAKEN, 1f, 1f);
+        p.sendSystemMessage(Component.literal("Awakened!")); Fx.play((ServerLevel) p.level(), p.position(), ModSounds.AWAKEN, 1f, 1f);
         StandManager.sync(p);
     }
 
