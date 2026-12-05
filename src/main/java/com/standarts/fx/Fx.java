@@ -117,6 +117,38 @@ public final class Fx {
     /** 1 = Death Counter (kanji + fist), 2 = Omni-Directional (fist swarm). */
     public static void cutscene(ServerPlayer p, int kind) { ServerPlayNetworking.send(p, new FxPayload(kind, 0)); }
 
+    // ---------- retro / Digital World ----------
+    public static void pixels(ServerLevel l, Vec3 p, int color, int n, double spread) {
+        l.sendParticles(new DustParticleOptions(color, 1.4f), p.x, p.y, p.z, n, spread, spread, spread, 0.0);
+    }
+
+    /** Magenta/cyan/lime pixel noise: lag, glitches, item spawns. */
+    public static void glitch(ServerLevel l, Vec3 p) {
+        pixels(l, p, 0xFF00FF, 14, 0.5); pixels(l, p, 0x00FFFF, 14, 0.5); pixels(l, p, 0x39FF14, 8, 0.5);
+    }
+
+    /** A ring with no sound (used for constant ambient effects). */
+    public static void ringSilent(ServerLevel l, Vec3 p) {
+        l.sendParticles(ModParticles.SHOCKWAVE, p.x, p.y, p.z, 1, 0, 0, 0, 0.0);
+    }
+
+    /** Digital World's idle look: three orbiting pixel cubes and a scanning ring at its feet. */
+    public static void standAura(ServerLevel l, Vec3 pos, int tick) {
+        int[] cols = {0x00FFFF, 0xFF00FF, 0x39FF14};
+        for (int k = 0; k < 3; k++) {
+            double a = tick * 0.15 + k * 2.0943951;
+            double y = 0.4 + 0.9 * (0.5 + 0.5 * Math.sin(tick * 0.07 + k * 2.0));
+            pixels(l, new Vec3(pos.x + Math.cos(a) * 0.95, pos.y + y, pos.z + Math.sin(a) * 0.95), cols[k], 1, 0.02);
+        }
+        if (tick % 20 == 0) ringSilent(l, pos.add(0, 0.1, 0));
+    }
+
+    /** Big retro banner on a player's screen: 0 INSERT COIN, 1 GAME START, 2 GAME OVER, 3 VICTORY. */
+    public static void banner(ServerPlayer p, int id) { ServerPlayNetworking.send(p, new FxPayload(6, id)); }
+
+    /** Signal meter value (0-100) for the HUD. */
+    public static void signal(ServerPlayer p, int v) { ServerPlayNetworking.send(p, new FxPayload(5, v)); }
+
     /** Plays one of the mod's custom sounds (vol/pitch adjustable). */
     public static void play(ServerLevel l, Vec3 p, SoundEvent s, float vol, float pitch) {
         l.playSound(null, p.x, p.y, p.z, s, SoundSource.PLAYERS, vol, pitch);
