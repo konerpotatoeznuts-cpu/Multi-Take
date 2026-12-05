@@ -37,7 +37,7 @@ public class StandEntity extends ArmorStand {
         setNoGravity(true);
         setInvulnerable(true);
         setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.OBSERVER));          // robot-visor head
-        setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.LIGHTNING_ROD)); // tactical antenna
+        setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.BLAZE_ROD)); // tactical antenna (orange to match the palette)
         setItemSlot(EquipmentSlot.CHEST, dyed(Items.LEATHER_CHESTPLATE, 0xFF8C1A));
         setItemSlot(EquipmentSlot.LEGS, dyed(Items.LEATHER_LEGGINGS, 0xFF8C1A));
         setItemSlot(EquipmentSlot.FEET, dyed(Items.LEATHER_BOOTS, 0x3A3A3A));
