@@ -89,3 +89,13 @@ All menus use a shared neon arcade look (`client/UiKit.java`): animated grid + s
 - **J / `/character menu`:** character select (cards + detail panel with portrait, stand, user, type, abilities, SELECT button).
 - **B:** game select (Sonic / Mario / Saitama cards, NO GAME reset). **Y:** Game Items (rarity-colored cards). **I:** Insert Coin (game cards).
 Art lives in `assets/standarts/textures/gui/` (`icon_*.png`, `portrait_<character id>.png`, `title_*.png`). To give a new OC a portrait, add `portrait_<id>.png` (64x64).
+
+## Saitama accuracy pass (hit detection, dash, block, ragdoll)
+- **Hitboxes hit everyone** in front (wide arc, bigger for big targets). Same for the stand's barrage and M1.
+- **M1:** 3/3/4/4% (14%), ~0.35s between hits, 4th hit **ragdolls** (2s can't act, then 0.5s immunity). Can't block for 0.2s after a punch. Swing animation plays.
+- **Dash (Q + direction):** forward/back = 5s cooldown, side = 2s (separate). Movement is applied on your client instantly (no lag). Side/back dash has i-frames; forward dash hits for 4%. Side/back dash while ragdolled = **ragdoll cancel**.
+- **Block (hold F):** 180-degree front guard, slows you. Perfect block (press ~0.2s before the hit) negates it and staggers the attacker; two perfect blocks in a row = **Black Flash** (next M1 x6). Normal block takes 10%. Normal Punch (close), Shove, Uppercut **break guard**.
+- **Wall combo:** 4th M1 or uppercut against a wall, then forward dash within ~0.2s = +12% (5s cooldown).
+- **HUD:** cooldown seconds on each move + dash cooldowns, block hint.
+- **Walking/camera:** body turning no longer jitters (the interpolation bug), turns faster.
+- Cooldown/damage numbers come from several community wikis that disagree a little (for example Normal Punch 31%/20s vs 18.5%/13s). They are constants at the top of `modes/ModeManager.java`.
