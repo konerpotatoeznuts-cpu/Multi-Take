@@ -24,6 +24,10 @@ public final class StandManager {
 
     public static void toggle(ServerPlayer p) {
         StandEntity s = get(p);
+        if (s == null && !com.standarts.character.Characters.isSelected(p, "digital_world")) { // summoning needs the character
+            p.sendOverlayMessage(Component.literal("Choose a character first: press J or /character select digital_world"));
+            return;
+        }
         if (s != null) {
             if (p.level() instanceof ServerLevel dl) com.standarts.fx.Fx.summon(dl, s.position(), false);
             s.discard();
