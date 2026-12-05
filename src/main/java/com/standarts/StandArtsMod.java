@@ -46,6 +46,7 @@ public class StandArtsMod implements ModInitializer {
     public void onInitialize() {
         com.standarts.fx.ModParticles.register();
         com.standarts.fx.ModSounds.register();
+        com.standarts.character.Characters.register();
         ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MOD_ID, "stand"));
         STAND = Registry.register(BuiltInRegistries.ENTITY_TYPE, key,
                 EntityType.Builder.of(StandEntity::new, MobCategory.MISC).sized(0.6f, 1.9f).noSave().build(key));
@@ -57,7 +58,11 @@ public class StandArtsMod implements ModInitializer {
 
         ServerPlayNetworking.registerGlobalReceiver(ActionPayload.TYPE, (payload, ctx) -> {
             ServerPlayer p = ctx.player();
+            if (payload.action() != ActionPayload.SUMMON && payload.action() != ActionPayload.SELECT_GAME && payload.action() != ActionPayload.CHARACTER && com.standarts.modes.Signal.blocks(p)) return; // lag / corruption
             switch (payload.action()) {
+                case ActionPayload.ITEM_USE -> com.standarts.modes.GameItems.use(p, ModeManager.mode(p).ordinal(), payload.arg());
+                case ActionPayload.COIN -> com.standarts.modes.InsertCoin.start(p, payload.arg());
+                case ActionPayload.CHARACTER -> com.standarts.character.Characters.select(p, payload.arg());
                 case ActionPayload.SUMMON -> StandManager.toggle(p);
                 case ActionPayload.RUSH -> StandManager.ability(p, 0);
                 case ActionPayload.LAUNCH -> StandManager.ability(p, 1);
@@ -75,13 +80,15 @@ public class StandArtsMod implements ModInitializer {
         PlayerBlockBreakEvents.BEFORE.register((w, p, pos, state, be) -> !locked(p));
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            for (ServerPlayer p : server.getPlayerList().getPlayers()) ModeManager.tick(p);
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) { ModeManager.tick(p); com.standarts.modes.Signal.tick(p); }
             ModeManager.tickGlobal(server);
+            com.standarts.modes.InsertCoin.tick(server);
         });
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (entity instanceof ServerPlayer p) {
                 if (ModeManager.tryCounter(p, source) || ModeManager.cancelsFall(p, source) || ModeManager.absorbs(p, source, amount)) return false;
                 ModeManager.onDamaged(p, amount);
+                com.standarts.modes.Signal.hit(p, amount);
             }
             return true;
         });
