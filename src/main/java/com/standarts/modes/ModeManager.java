@@ -5,7 +5,9 @@ import com.standarts.fx.ModSounds;
 import com.standarts.net.ActionPayload;
 import com.standarts.stand.StandEntity;
 import com.standarts.stand.StandManager;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.network.chat.Component;
@@ -51,6 +53,7 @@ public final class ModeManager {
         long fireUntil; boolean oneUp; // Game Items
         int rings; long iframesUntil; Vec3 boostDir = Vec3.ZERO; int lsd; Vec3 lsdDir = Vec3.ZERO; // Sonic
         int wedges = 8; long lastHurt; // Mario power meter
+        long m1Ready, blockStart, noBlockUntil, critUntil, flashUntil, wallUntil; boolean blocking, flash, inBlock; UUID wallTarget; Vec3 barrageDir = Vec3.ZERO; // Saitama
     }
 
     private static final Map<UUID, PS> STATE = new HashMap<>();
@@ -66,7 +69,10 @@ public final class ModeManager {
     public static boolean cd(ServerPlayer p, String k, int ticks) {
         String key = p.getUUID() + k; long n = now(p); Long u = CD.get(key);
         if (u != null && n < u) return false;
-        CD.put(key, n + ticks); return true;
+        CD.put(key, n + ticks);
+        int slot = switch (k) { case "np" -> 0; case "cp" -> 1; case "shove" -> 2; case "upper" -> 3; case "dashfb" -> 4; case "dashside" -> 5; default -> -1; };
+        if (slot >= 0) Fx.cooldown(p, slot, ticks); // HUD shows the cooldown
+        return true;
     }
 
     // ---------- helpers ----------
@@ -114,8 +120,9 @@ public final class ModeManager {
 
     /** arg 0 = no input (use camera forward); otherwise arg-1-180 is the movement yaw in degrees. */
     private static Vec3 dashDir(ServerPlayer p, int arg) {
-        if (arg <= 0) return flatLook(p);
-        double yaw = Math.toRadians(arg - 1 - 180);
+        int v = arg % 1000;
+        if (v <= 0) return flatLook(p);
+        double yaw = Math.toRadians(v - 1 - 180);
         return new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
     }
 
@@ -143,6 +150,7 @@ public final class ModeManager {
         s.mode = v[idx]; s.combo = 0; s.spin = 0; s.homing = null; s.barrage = 0; s.pounding = false;
         s.boosting = false; s.gauge = 100f; s.dive = 0; s.awakened = false; s.ult = 0; s.counterUntil = 0;
         s.rings = 0; s.boostDir = Vec3.ZERO; s.lsd = 0; s.wedges = 8; s.iframesUntil = 0;
+        s.blocking = false; s.m1Ready = 0; s.flash = false; s.wallUntil = 0;
         p.sendSystemMessage(Component.literal("Game mode: " + s.mode.display));
         StandManager.sync(p);
     }
@@ -150,6 +158,7 @@ public final class ModeManager {
     // ---------- input actions ----------
     public static void onAction(ServerPlayer p, int action, int arg) {
         PS s = st(p);
+        if (isStunned(p) && action != ActionPayload.DASH && action != ActionPayload.BLOCK_OFF) return; // ragdolled / stunned
         if (action == ActionPayload.ULT) { if (s.mode == GameMode.SONIC) lightSpeedDash(p, s); else awaken(p, s); return; }
         switch (s.mode) {
             case SONIC -> sonic(p, s, action, arg);
@@ -251,84 +260,272 @@ public final class ModeManager {
     }
 
     // ===== SAITAMA (The Strongest Battlegrounds - The Strongest Hero) =====
+    // Numbers from the game's wiki: M1 3/3/4/4% (14%), 4th hit ragdolls (2s), forward/back dash 5s, side dash 2s,
+    // perfect block window ~0.2s, no blocking for ~0.2s after an M1, wall combo +12% (5s). Hitboxes hit EVERYONE in front.
+
+    private static final Map<UUID, Long> STUN = new HashMap<>(), IMMUNE = new HashMap<>();
+
+    private static long nowOf(Entity e) { return ((ServerLevel) e.level()).getServer().getTickCount(); }
+
+    public static boolean isStunned(Entity e) { return STUN.getOrDefault(e.getUUID(), 0L) > nowOf(e); }
+
+    /** Short hit-stun (no actions); stacks with combos. */
+    private static void hitstun(LivingEntity e, int ticks) { STUN.merge(e.getUUID(), nowOf(e) + ticks, Math::max); }
+
+    /** Ragdoll: knocked flying, can't act for 2s, then 0.5s stun immunity. */
+    private static void ragdoll(LivingEntity t, Vec3 dir, double power) {
+        long n = nowOf(t);
+        if (n < IMMUNE.getOrDefault(t.getUUID(), 0L)) { push(t, dir.scale(power * 0.4).add(0, 0.2, 0)); return; }
+        push(t, dir.scale(power).add(0, 0.45, 0));
+        STUN.put(t.getUUID(), n + 40);
+        IMMUNE.put(t.getUUID(), n + 50);
+        t.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 40, 6, false, false, false));
+    }
+
+    /** A side or back dash while grounded and ragdolled gets you up early. */
+    private static void ragdollCancel(ServerPlayer p, long n) {
+        STUN.remove(p.getUUID());
+        IMMUNE.put(p.getUUID(), n + 10);
+        p.removeEffect(MobEffects.SLOWNESS);
+    }
+
+    private static void breakGuard(LivingEntity t) {
+        if (!(t instanceof ServerPlayer tp)) return;
+        PS ts = STATE.get(tp.getUUID());
+        if (ts != null && ts.blocking) {
+            ts.blocking = false;
+            hitstun(tp, 30);
+            Fx.shockwave((ServerLevel) tp.level(), tp.position().add(0, 1, 0));
+            tp.sendOverlayMessage(Component.literal("\u00a7cGuard broken!"));
+        }
+    }
+
+    /** Everyone within range in front of the player (wide arc; targets very close always count). */
+    private static List<LivingEntity> arc(ServerPlayer p, Vec3 dir, double range, double halfAngleDeg) {
+        Vec3 origin = p.position();
+        double cosMin = Math.cos(Math.toRadians(halfAngleDeg));
+        List<LivingEntity> out = new ArrayList<>();
+        for (LivingEntity e : near(p, range + 1.5)) {
+            Vec3 to = e.position().subtract(origin);
+            Vec3 flat = new Vec3(to.x, 0, to.z);
+            double d = flat.length();
+            if (d > range + e.getBbWidth() / 2 + 0.3) continue;
+            if (Math.abs(to.y) > 2.5) continue;
+            if (d > 0.9 && flat.normalize().dot(dir) < cosMin) continue;
+            out.add(e);
+        }
+        return out;
+    }
+
+    /** For the stand's attacks: everyone in front of the owner. */
+    public static List<LivingEntity> targetsAhead(ServerPlayer p, double range, double halfAngleDeg) {
+        return arc(p, flatLook(p), range, halfAngleDeg);
+    }
+
+    /** Direction the character faces: client sends its facing yaw as (yaw + 180 + 1) in the low 3 digits of arg; 0 = camera. */
+    private static Vec3 faceDir(ServerPlayer p, int arg) {
+        int v = arg % 1000;
+        if (v <= 0) return flatLook(p);
+        double yaw = Math.toRadians(v - 1 - 180);
+        return new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
+    }
+
     private static void saitama(ServerPlayer p, PS s, int a, int arg) {
-        ServerLevel sl = (ServerLevel) p.level();
         long n = now(p);
         if (s.awakened && a >= ActionPayload.SKILL1 && a <= ActionPayload.SKILL4) { ultimate(p, s, a - ActionPayload.SKILL1); return; }
         switch (a) {
-            case ActionPayload.ATTACK -> { // 4-hit M1 combo: 3%, 3%, 4%, 5% of max health, 4th launches
-                if (!cd(p, "m1", 4)) return;
-                if (n - s.lastHit > 20) s.combo = 0;
-                s.combo++; s.lastHit = n;
-                LivingEntity t = frontTarget(p, 3.6);
-                boolean last = s.combo >= 4;
-                if (t != null) {
-                    t.invulnerableTime = 0;
-                    pct(p, t, s.combo == 3 ? 0.04f : (last ? 0.05f : 0.03f));
-                    if (hitsWall(sl, t, aim(p, t))) { // wall combo: pinned against a wall = bonus damage + stun
-                        pct(p, t, 0.03f);
-                        t.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 20, 3));
-                        Fx.debris(sl, t.position().add(0, 0.5, 0), 16, 0.8, 0.3); Fx.shake(p, 3);
-                    }
-                    if (last) { push(t, aim(p, t).scale(1.6).add(0, 0.4, 0)); Fx.debris(sl, t.position(), 14, 0.7, 0.4); }
-                    Fx.burst(sl, t.getBoundingBox().getCenter(), last ? 20 : 6, 0.3);
-                    if (t.isDeadOrDying()) finisher(p, t, 0);
-                }
-                Fx.play(sl, p.position(), ModSounds.SAI_M1, 1f, last ? 0.75f : 1.1f);
-                if (last) { s.combo = 0; CD.put(p.getUUID() + "m1", n + 16); } // end-lag
+            case ActionPayload.BLOCK_ON -> { if (n >= s.noBlockUntil && !isStunned(p)) { s.blocking = true; s.blockStart = n; } }
+            case ActionPayload.BLOCK_OFF -> s.blocking = false;
+            case ActionPayload.ATTACK -> m1(p, s, n, arg);
+            case ActionPayload.DASH -> saiDash(p, s, n, arg);
+            case ActionPayload.SKILL1 -> normalPunch(p, s, n, arg);
+            case ActionPayload.SKILL2 -> {
+                if (s.blocking || !cd(p, "cp", CP_CD)) return;
+                s.barrage = 40; s.barrageDir = faceDir(p, arg);
+                Fx.play((ServerLevel) p.level(), p.position(), ModSounds.SAI_CP, 1f, 1f);
             }
-            case ActionPayload.DASH -> { // Q + direction (front / side / back)
-                if (cd(p, "dash", 40)) {
-                    push(p, dashDir(p, arg).scale(1.9).add(0, 0.1, 0)); Fx.play(sl, p.position(), ModSounds.SAI_DASH, 1f, 1f);
-                    p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 8, 4, false, false, false));
-                    Fx.burst(sl, p.position().add(0, 0.5, 0), 15, 0.4);
-                }
-            }
-            case ActionPayload.SKILL1 -> { // 1: Normal Punch (31%, 20s) + Shock Wave at long range (10.5%)
-                if (!cd(p, "np", NP_CD)) return;
-                LivingEntity t = frontTarget(p, 8);
-                Fx.play(sl, p.position(), ModSounds.SAI_NP, 1f, 1f);
-                if (t == null) return;
-                Vec3 dir = aim(p, t);
-                t.invulnerableTime = 0;
-                if (p.distanceTo(t) <= 4.5) {
-                    pct(p, t, NP_DMG); push(t, dir.scale(2.8).add(0, 0.6, 0));
-                    Vec3 c = t.getBoundingBox().getCenter();
-                    Fx.burst(sl, c, 50, 0.6); Fx.shockwave(sl, c); Fx.debris(sl, t.position(), 30, 1.2, 0.5); Fx.smoke(sl, c, 12);
-                    TRAILS.put(t.getUUID(), 25); Fx.shake(p, 4); Fx.play(sl, t.position(), ModSounds.BIG_IMPACT, 0.9f, 1f);
-                    if (t.isDeadOrDying()) finisher(p, t, 0);
-                }
-                else { pct(p, t, NP_SHOCK); push(t, dir.scale(1.2).add(0, 0.4, 0)); Fx.burst(sl, t.getBoundingBox().getCenter(), 20, 0.5); }
-            }
-            case ActionPayload.SKILL2 -> { if (cd(p, "cp", CP_CD)) { s.barrage = 40; Fx.play(sl, p.position(), ModSounds.SAI_CP, 1f, 1f); } } // 2: Consecutive Punches (up to 14.5%, 15s)
-            case ActionPayload.SKILL3 -> { // 3: Shove (6.9%, 12.9% into a wall, 10s)
-                if (!cd(p, "shove", SHOVE_CD)) return;
-                LivingEntity t = frontTarget(p, 3.2);
-                if (t == null) return;
-                Vec3 dir = aim(p, t);
-                t.invulnerableTime = 0;
-                pct(p, t, hitsWall(sl, t, dir) ? SHOVE_WALL : SHOVE_DMG);
-                push(t, dir.scale(1.8).add(0, 0.2, 0)); Fx.play(sl, t.position(), ModSounds.SAI_SHOVE, 1f, 1f);
-                Vec3 c = t.getBoundingBox().getCenter();
-                Fx.burst(sl, c, 15, 0.4); Fx.shockwave(sl, c); Fx.smoke(sl, c, 8); TRAILS.put(t.getUUID(), 15);
-                if (hitsWall(sl, t, dir)) Fx.debris(sl, t.position().add(dir.scale(1.5)), 20, 0.8, 0.4);
-                if (t.isDeadOrDying()) finisher(p, t, 2);
-            }
-            case ActionPayload.SKILL4 -> { // 4: Uppercut (15%, 20s) - launches the target
-                if (!cd(p, "upper", UPPER_CD)) return;
-                LivingEntity t = frontTarget(p, 3.6);
-                if (t == null) return;
-                Vec3 dir = aim(p, t);
-                t.invulnerableTime = 0;
-                pct(p, t, UPPER_DMG);
-                push(t, dir.scale(0.2).add(0, 1.3, 0)); Fx.play(sl, t.position(), ModSounds.SAI_UPPER, 1f, 1f);
-                push(p, new Vec3(0, 0.6, 0));
-                Fx.burst(sl, t.getBoundingBox().getCenter(), 25, 0.5);
-                Fx.debris(sl, t.position(), 24, 0.7, 0.8); Fx.trail(sl, t.position().add(0, 1, 0)); TRAILS.put(t.getUUID(), 20);
-                if (t.isDeadOrDying()) finisher(p, t, 3);
-            }
-            default -> { } // TODO: ultimates (G): Death Counter, Table Flip, Serious Punch, Omni-Directional Punch
+            case ActionPayload.SKILL3 -> shove(p, s, n, arg);
+            case ActionPayload.SKILL4 -> uppercut(p, s, n, arg);
+            default -> { }
         }
+    }
+
+    private static void m1(ServerPlayer p, PS s, long n, int arg) {
+        if (s.blocking || n < s.m1Ready) return;
+        ServerLevel sl = (ServerLevel) p.level();
+        if (n - s.lastHit > 24) s.combo = 0;
+        s.combo++; s.lastHit = n; s.noBlockUntil = n + 4;
+        boolean last = s.combo >= 4;
+        s.m1Ready = n + (last ? 14 : 7);
+        Vec3 dir = faceDir(p, arg);
+        p.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        float f = s.combo >= 3 ? 0.04f : 0.03f;
+        boolean flash = s.flash && n < s.flashUntil; // Black Flash: 6x
+        if (flash) { f *= 6f; s.flash = false; }
+        for (LivingEntity t : arc(p, dir, 3.4, 75)) {
+            Vec3 c = t.getBoundingBox().getCenter();
+            t.invulnerableTime = 0;
+            pct(p, t, f);
+            hitstun(t, 8);
+            Fx.burst(sl, c, last ? 20 : 6, 0.3);
+            if (flash) Fx.blackFlash(sl, c);
+            if (last) {
+                ragdoll(t, dir, 1.6);
+                Fx.debris(sl, t.position(), 14, 0.7, 0.4);
+                if (hitsWall(sl, t, dir)) { s.wallTarget = t.getUUID(); s.wallUntil = n + 8; } // forward dash now = wall combo
+            } else push(t, dir.scale(0.12).add(0, 0.02, 0));
+            if (t.isDeadOrDying()) finisher(p, t, 0);
+        }
+        Fx.play(sl, p.position(), ModSounds.SAI_M1, 1f, last ? 0.75f : 1.1f);
+        if (last) s.combo = 0;
+    }
+
+    /** Dash: client moves you instantly; the server handles cooldowns, i-frames, dash hit and wall combo. arg = type*1000 + yaw. */
+    private static void saiDash(ServerPlayer p, PS s, long n, int arg) {
+        int type = arg / 1000; // 0 forward, 1 side, 2 back
+        boolean side = type == 1;
+        if (isStunned(p)) { if (type == 0 || !p.onGround()) return; ragdollCancel(p, n); }
+        if (!cd(p, side ? "dashside" : "dashfb", side ? 40 : 100)) return;
+        ServerLevel sl = (ServerLevel) p.level();
+        s.noBlockUntil = n + 4; s.blocking = false;
+        Vec3 dir = dashDir(p, arg);
+        if (type != 0) p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 6, 4, false, false, false)); // evasive i-frames
+        Fx.burst(sl, p.position().add(0, 0.5, 0), 15, 0.4);
+        Fx.play(sl, p.position(), ModSounds.SAI_DASH, 1f, 1f);
+        if (type != 0) return;
+        for (LivingEntity t : arc(p, dir, 3.5, 50)) { // forward dash hits for 4%
+            t.invulnerableTime = 0; pct(p, t, 0.04f); hitstun(t, 6);
+            push(t, dir.scale(0.3).add(0, 0.1, 0));
+            Fx.burst(sl, t.getBoundingBox().getCenter(), 8, 0.3);
+        }
+        if (n < s.wallUntil && s.wallTarget != null && cd(p, "wallcombo", 100)) { // wall combo: +12%
+            Entity w = sl.getEntity(s.wallTarget);
+            if (w instanceof LivingEntity wt && wt.isAlive()) {
+                wt.invulnerableTime = 0; pct(p, wt, 0.12f); hitstun(wt, 20);
+                Fx.debris(sl, wt.position(), 30, 1.0, 0.6); Fx.shockwave(sl, wt.getBoundingBox().getCenter()); Fx.shake(p, 6);
+                Fx.play(sl, wt.position(), ModSounds.BIG_IMPACT, 0.9f, 1.1f);
+                if (wt.isDeadOrDying()) finisher(p, wt, 0);
+            }
+            s.wallUntil = 0;
+        }
+    }
+
+    private static void normalPunch(ServerPlayer p, PS s, long n, int arg) { // 31% up close (block break), shock wave 10.5% far
+        if (s.blocking || !cd(p, "np", NP_CD)) return;
+        ServerLevel sl = (ServerLevel) p.level();
+        Vec3 dir = faceDir(p, arg);
+        p.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        s.noBlockUntil = n + 6;
+        Fx.play(sl, p.position(), ModSounds.SAI_NP, 1f, 1f);
+        for (LivingEntity t : arc(p, dir, 6.5, 40)) {
+            Vec3 c = t.getBoundingBox().getCenter();
+            t.invulnerableTime = 0;
+            if (p.distanceTo(t) <= 4.5) {
+                breakGuard(t);
+                pct(p, t, NP_DMG); ragdoll(t, dir, 2.6);
+                Fx.burst(sl, c, 50, 0.6); Fx.shockwave(sl, c); Fx.debris(sl, t.position(), 30, 1.2, 0.5); Fx.smoke(sl, c, 12);
+                TRAILS.put(t.getUUID(), 25); Fx.shake(p, 4); Fx.play(sl, t.position(), ModSounds.BIG_IMPACT, 0.9f, 1f);
+                if (t.isDeadOrDying()) finisher(p, t, 0);
+            } else {
+                pct(p, t, NP_SHOCK); hitstun(t, 10); push(t, dir.scale(1.2).add(0, 0.4, 0));
+                Fx.burst(sl, c, 20, 0.5);
+            }
+        }
+    }
+
+    private static void shove(ServerPlayer p, PS s, long n, int arg) { // 6.9% (12.9% into a wall), block break
+        if (s.blocking || !cd(p, "shove", SHOVE_CD)) return;
+        ServerLevel sl = (ServerLevel) p.level();
+        Vec3 dir = faceDir(p, arg);
+        p.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        s.noBlockUntil = n + 6;
+        for (LivingEntity t : arc(p, dir, 3.4, 60)) {
+            Vec3 c = t.getBoundingBox().getCenter();
+            breakGuard(t);
+            t.invulnerableTime = 0;
+            boolean wall = hitsWall(sl, t, dir);
+            pct(p, t, wall ? SHOVE_WALL : SHOVE_DMG);
+            hitstun(t, 14); push(t, dir.scale(1.8).add(0, 0.2, 0));
+            Fx.play(sl, t.position(), ModSounds.SAI_SHOVE, 1f, 1f);
+            Fx.burst(sl, c, 15, 0.4); Fx.shockwave(sl, c); Fx.smoke(sl, c, 8); TRAILS.put(t.getUUID(), 15);
+            if (wall) Fx.debris(sl, t.position().add(dir.scale(1.5)), 20, 0.8, 0.4);
+            if (t.isDeadOrDying()) finisher(p, t, 2);
+        }
+    }
+
+    private static void uppercut(ServerPlayer p, PS s, long n, int arg) { // 15%, launches, block break
+        if (s.blocking || !cd(p, "upper", UPPER_CD)) return;
+        ServerLevel sl = (ServerLevel) p.level();
+        Vec3 dir = faceDir(p, arg);
+        p.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        s.noBlockUntil = n + 6;
+        boolean hit = false;
+        for (LivingEntity t : arc(p, dir, 3.8, 45)) {
+            hit = true;
+            breakGuard(t);
+            t.invulnerableTime = 0;
+            pct(p, t, UPPER_DMG); hitstun(t, 20);
+            push(t, dir.scale(0.2).add(0, 1.3, 0));
+            Fx.play(sl, t.position(), ModSounds.SAI_UPPER, 1f, 1f);
+            Fx.burst(sl, t.getBoundingBox().getCenter(), 25, 0.5);
+            Fx.debris(sl, t.position(), 24, 0.7, 0.8); Fx.trail(sl, t.position().add(0, 1, 0)); TRAILS.put(t.getUUID(), 20);
+            if (hitsWall(sl, t, dir)) { s.wallTarget = t.getUUID(); s.wallUntil = n + 8; }
+            if (t.isDeadOrDying()) finisher(p, t, 3);
+        }
+        if (hit) push(p, new Vec3(0, 0.6, 0));
+    }
+
+    private static void barrageTick(ServerPlayer p, PS s, ServerLevel sl) { // Consecutive Punches: 20 hits adding up to 14.5%, last hit ragdolls
+        if (s.barrage <= 0) return;
+        if (isStunned(p)) { s.barrage = 0; return; }
+        if (s.barrage % 2 == 0) {
+            p.swing(s.barrage % 4 == 0 ? net.minecraft.world.InteractionHand.MAIN_HAND : net.minecraft.world.InteractionHand.OFF_HAND, true);
+            for (LivingEntity t : arc(p, s.barrageDir, 4.0, 50)) {
+                Vec3 c = t.getBoundingBox().getCenter();
+                t.invulnerableTime = 0; hurt(p, t, t.getMaxHealth() * CP_DMG / 20f); push(t, Vec3.ZERO); hitstun(t, 6);
+                Fx.burst(sl, c, 4, 0.3); Fx.fists(sl, c, 3);
+                if (s.barrage % 8 == 0) Fx.shockwave(sl, c);
+                if (s.barrage == 2) ragdoll(t, s.barrageDir, 1.8);
+                if (t.isDeadOrDying()) finisher(p, t, 1);
+            }
+        }
+        s.barrage--;
+    }
+
+    private static void blockTick(ServerPlayer p, PS s, ServerLevel sl, long n) {
+        if (!s.blocking) return;
+        if (isStunned(p)) { s.blocking = false; return; }
+        p.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 6, 1, false, false, false)); // blocking slows you
+        if (n % 3 == 0) {
+            Vec3 f = flatLook(p);
+            Fx.pixels(sl, p.position().add(f.scale(0.9)).add(0, 1.1, 0), 0x4AA3FF, 3, 0.45);
+        }
+    }
+
+    /** Hold F: 180-degree front guard. Perfect block (~0.2s window) negates the hit and staggers the attacker;
+     *  two in a row set up a Black Flash (6x M1). A normal block takes 10%. Returns true if the vanilla hit is cancelled. */
+    public static boolean tryBlock(ServerPlayer p, DamageSource src, float amount) {
+        PS s = st(p);
+        if (s.mode != GameMode.SAITAMA || !s.blocking || s.inBlock) return false;
+        Entity att = src.getEntity();
+        if (att != null) {
+            Vec3 to = att.position().subtract(p.position());
+            if ((to.x * to.x + to.z * to.z) > 1e-4 && new Vec3(to.x, 0, to.z).normalize().dot(flatLook(p)) < 0) return false; // from behind
+        }
+        ServerLevel sl = (ServerLevel) p.level();
+        long n = now(p);
+        if (n - s.blockStart <= 4) { // perfect block
+            if (att instanceof LivingEntity le) hitstun(le, 20);
+            Fx.shockwave(sl, p.position().add(0, 1, 0)); Fx.glitch(sl, p.position().add(0, 1, 0));
+            Fx.play(sl, p.position(), ModSounds.HIT_CONFIRM, 1f, 1.6f);
+            if (n < s.critUntil) { s.flash = true; s.flashUntil = n + 80; s.critUntil = 0; p.sendOverlayMessage(Component.literal("\u00a7cBLACK FLASH ready")); }
+            else { s.critUntil = n + 80; p.sendOverlayMessage(Component.literal("\u00a7bCritical Hit ready")); }
+            return true;
+        }
+        s.inBlock = true;
+        try { p.hurtServer(sl, src, amount * 0.1f); } finally { s.inBlock = false; }
+        Fx.pixels(sl, p.position().add(0, 1.1, 0), 0x4AA3FF, 8, 0.5);
+        return true;
     }
 
     // ---------- Game Items support ----------
@@ -603,19 +800,8 @@ public final class ModeManager {
             case SAITAMA -> {
                 if (n % 10 == 0 && s.ult != s.lastSentUlt) { s.lastSentUlt = s.ult; StandManager.sync(p); }
                 if (n < s.counterUntil && n % 2 == 0) Fx.dcAura(sl, p.position()); // Death Counter stance
-                if (s.barrage > 0) { // Consecutive Punches: 20 hits adding up to 14.5%, target is locked in
-                    if (s.barrage % 2 == 0) {
-                        LivingEntity t = frontTarget(p, 4);
-                        if (t != null) {
-                            Vec3 c = t.getBoundingBox().getCenter();
-                            t.invulnerableTime = 0; hurt(p, t, t.getMaxHealth() * CP_DMG / 20f); push(t, Vec3.ZERO);
-                            Fx.burst(sl, c, 4, 0.3); Fx.fists(sl, c, 3);
-                            if (s.barrage % 8 == 0) Fx.shockwave(sl, c);
-                            if (t.isDeadOrDying()) { finisher(p, t, 1); s.barrage = 0; }
-                        }
-                    }
-                    s.barrage--;
-                }
+                barrageTick(p, s, sl);
+                blockTick(p, s, sl, n);
             }
             default -> { }
         }
