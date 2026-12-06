@@ -48,6 +48,7 @@ public final class StandManager {
     /** which: 0 = rush barrage, 1 = launch + smash */
     public static void ability(ServerPlayer p, int which) {
         StandEntity s = get(p);
+        if (com.standarts.modes.ModeManager.isStunned(p)) return; // ragdolled / stunned
         if (s == null || s.busy()) return;
         if (which == 0 && ModeManager.cd(p, "rush", 60)) { s.start(new RushBarrage()); p.sendOverlayMessage(Component.literal("Indiv Barrage")); }
         if (which == 1 && ModeManager.cd(p, "launch", 100)) { s.start(new LaunchSmash()); p.sendOverlayMessage(Component.literal("Nice Guts...")); }
@@ -59,6 +60,7 @@ public final class StandManager {
     /** Stand M1: left-click punch chain (4 hits; restarts after a short pause). */
     public static void m1(ServerPlayer p) {
         StandEntity s = get(p);
+        if (com.standarts.modes.ModeManager.isStunned(p)) return; // ragdolled / stunned
         if (s == null || s.busy() || !ModeManager.cd(p, "stm1", 5)) return;
         long n = ModeManager.now(p);
         int step = (n - M1_LAST.getOrDefault(p.getUUID(), -99L) <= 20) ? M1_STEP.getOrDefault(p.getUUID(), 0) % 4 + 1 : 1;

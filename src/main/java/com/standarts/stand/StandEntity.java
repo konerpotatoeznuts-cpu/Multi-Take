@@ -35,6 +35,7 @@ public class StandEntity extends ArmorStand {
         setCustomNameVisible(true);
         setNoBasePlate(true);
         setNoGravity(true);
+        setGlowingTag(true); // YBA-style aura outline
         setInvulnerable(true);
         setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.OBSERVER));          // robot-visor head
         setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.BLAZE_ROD)); // tactical antenna (orange to match the palette)
